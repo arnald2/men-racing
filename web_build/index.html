@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Meng Racing - HTML5</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="game-container">
+        <canvas id="gameCanvas" width="1280" height="720"></canvas>
+        <div id="ui-layer">
+            <!-- P1 UI -->
+            <div id="p1-panel" class="panel">
+                <h2>PLAYER 1</h2>
+                <div class="stat-row">Speed: <span id="p1-speed">0</span></div>
+                <div class="bar-container">
+                    <label>FUEL</label>
+                    <div class="bar-bg"><div id="p1-fuel" class="bar-fill fuel"></div></div>
+                </div>
+                <div class="bar-container">
+                    <label>TEMP</label>
+                    <div class="bar-bg"><div id="p1-temp" class="bar-fill temp"></div></div>
+                </div>
+            </div>
+
+            <!-- Controls -->
+            <div id="controls-panel" class="panel center">
+                <div class="key">W</div>
+                <div>ACCELERATE</div>
+                <div class="key x-large">SHIFT</div>
+                <div>BOOST</div>
+            </div>
+
+            <!-- P2 UI -->
+            <div id="p2-panel" class="panel right">
+                <h2>COMPUTER</h2>
+                <div class="stat-row">Speed: <span id="p2-speed">0</span></div>
+                <div class="bar-container">
+                    <label>FUEL</label>
+                    <div class="bar-bg"><div id="p2-fuel" class="bar-fill fuel"></div></div>
+                </div>
+                <div class="bar-container">
+                    <label>TEMP</label>
+                    <div class="bar-bg"><div id="p2-temp" class="bar-fill temp"></div></div>
+                </div>
+            </div>
+
+            <!-- Center Messages -->
+            <div id="center-message"></div>
+        </div>
+    </div>
+    <script src="game.js"></script>
+</body>
+</html>

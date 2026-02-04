@@ -1,0 +1,178 @@
+[gd_scene load_steps=5 format=3 uid="uid://dpw7h5xm2ynr4"]
+
+[ext_resource type="PackedScene" uid="uid://c2v8xm3yh4k1p" path="res://scenes/track.tscn" id="1_track"]
+[ext_resource type="PackedScene" uid="uid://bxqp5wxqn8ryp" path="res://scenes/car.tscn" id="2_car"]
+[ext_resource type="Script" path="res://scripts/main.gd" id="3_main_script"]
+[ext_resource type="Script" path="res://scripts/ai_controller.gd" id="4_ai_script"]
+
+[node name="Main" type="Node2D"]
+script = ExtResource("3_main_script")
+
+[node name="Track" parent="." instance=ExtResource("1_track")]
+
+[node name="Car1" parent="." instance=ExtResource("2_car")]
+position = Vector2(-140, 2700)
+
+[node name="Body" parent="Car1" index="1"]
+color = Color(0.2, 0.4, 0.9, 1)
+
+[node name="Car2" parent="." instance=ExtResource("2_car")]
+position = Vector2(140, 2700)
+player_num = 2
+is_ai_controlled = true
+
+[node name="Body" parent="Car2" index="1"]
+color = Color(0.9, 0.2, 0.2, 1)
+
+[node name="AIController" type="Node" parent="Car2"]
+script = ExtResource("4_ai_script")
+
+[node name="Camera2D" type="Camera2D" parent="."]
+position = Vector2(0, 1400)
+zoom = Vector2(0.8, 0.8)
+
+[node name="UI" type="CanvasLayer" parent="."]
+
+[node name="Car1Panel" type="PanelContainer" parent="UI"]
+offset_left = 20.0
+offset_top = 20.0
+offset_right = 270.0
+offset_bottom = 120.0
+
+[node name="VBoxContainer" type="VBoxContainer" parent="UI/Car1Panel"]
+layout_mode = 2
+
+[node name="TitleLabel" type="Label" parent="UI/Car1Panel/VBoxContainer"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Player 1 (Blue)"
+
+[node name="SpeedLabel" type="Label" parent="UI/Car1Panel/VBoxContainer"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Speed: 0"
+
+[node name="FuelLabel" type="Label" parent="UI/Car1Panel/VBoxContainer"]
+layout_mode = 2
+text = "Rocket Fuel:"
+
+[node name="FuelBar" type="ProgressBar" parent="UI/Car1Panel/VBoxContainer"]
+custom_minimum_size = Vector2(200, 20)
+layout_mode = 2
+value = 100.0
+show_percentage = false
+
+[node name="TempLabel" type="Label" parent="UI/Car1Panel/VBoxContainer"]
+layout_mode = 2
+text = "Temperature:"
+
+[node name="TempBar" type="ProgressBar" parent="UI/Car1Panel/VBoxContainer"]
+custom_minimum_size = Vector2(200, 20)
+layout_mode = 2
+value = 0.0
+show_percentage = false
+
+[node name="ControlsLabel" type="Label" parent="UI/Car1Panel/VBoxContainer"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "W: Accelerate | Shift: Boost"
+
+[node name="Car2Panel" type="PanelContainer" parent="UI"]
+offset_left = 1010.0
+offset_top = 20.0
+offset_right = 1260.0
+offset_bottom = 120.0
+
+[node name="VBoxContainer" type="VBoxContainer" parent="UI/Car2Panel"]
+layout_mode = 2
+
+[node name="TitleLabel" type="Label" parent="UI/Car2Panel/VBoxContainer"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Computer (Red)"
+
+[node name="SpeedLabel" type="Label" parent="UI/Car2Panel/VBoxContainer"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Speed: 0"
+
+[node name="FuelLabel" type="Label" parent="UI/Car2Panel/VBoxContainer"]
+layout_mode = 2
+text = "Rocket Fuel:"
+
+[node name="FuelBar" type="ProgressBar" parent="UI/Car2Panel/VBoxContainer"]
+custom_minimum_size = Vector2(200, 20)
+layout_mode = 2
+value = 100.0
+show_percentage = false
+
+[node name="TempLabel" type="Label" parent="UI/Car2Panel/VBoxContainer"]
+layout_mode = 2
+text = "Temperature:"
+
+[node name="TempBar" type="ProgressBar" parent="UI/Car2Panel/VBoxContainer"]
+custom_minimum_size = Vector2(200, 20)
+layout_mode = 2
+value = 0.0
+show_percentage = false
+
+[node name="ControlsLabel" type="Label" parent="UI/Car2Panel/VBoxContainer"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "AI Controlled"
+
+[node name="ResultLabel" type="Label" parent="UI"]
+offset_left = 440.0
+offset_top = 300.0
+offset_right = 840.0
+offset_bottom = 400.0
+theme_override_font_sizes/font_size = 48
+text = "PLAYER 1 WINS!"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="CountdownLabel" type="Label" parent="UI"]
+offset_left = 540.0
+offset_top = 250.0
+offset_right = 740.0
+offset_bottom = 400.0
+theme_override_font_sizes/font_size = 120
+text = "3"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="ControlsDisplay" type="PanelContainer" parent="UI"]
+offset_left = 20.0
+offset_top = 200.0
+offset_right = 320.0
+offset_bottom = 380.0
+
+[node name="VBoxContainer" type="VBoxContainer" parent="UI/ControlsDisplay"]
+layout_mode = 2
+
+[node name="TitleLabel" type="Label" parent="UI/ControlsDisplay/VBoxContainer"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 28
+text = "YOUR CONTROLS"
+horizontal_alignment = 1
+
+[node name="HSeparator" type="HSeparator" parent="UI/ControlsDisplay/VBoxContainer"]
+layout_mode = 2
+
+[node name="AccelLabel" type="Label" parent="UI/ControlsDisplay/VBoxContainer"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 36
+text = "W - ACCELERATE"
+horizontal_alignment = 1
+
+[node name="HSeparator2" type="HSeparator" parent="UI/ControlsDisplay/VBoxContainer"]
+layout_mode = 2
+
+[node name="BoostLabel" type="Label" parent="UI/ControlsDisplay/VBoxContainer"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 36
+text = "SHIFT - BOOST"
+horizontal_alignment = 1
+
+[editable path="Car1"]
+[editable path="Car2"]
