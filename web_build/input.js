@@ -7,6 +7,7 @@ export const Input = {
 };
 
 window.addEventListener('keydown', e => {
+    if (e.target instanceof HTMLButtonElement && ['Enter', ' '].includes(e.key)) return;
     if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(e.key.toLowerCase())) {
         e.preventDefault();
     }

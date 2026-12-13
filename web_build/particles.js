@@ -1,4 +1,5 @@
 // --- particles.js ---
+import { glow } from './lighting.js?v=8';
 import { randRange } from './utils.js?v=7';
 
 export class Particle {
@@ -22,12 +23,10 @@ export class Particle {
     }
 
     draw(ctx) {
-        ctx.globalAlpha = this.alpha;
-        ctx.fillStyle = this.color;
-        ctx.beginPath();
-        ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.globalAlpha = 1.0;
+        // Soft, stretched light trails for fast exhaust and sparks.
+        const radius = this.size * (1.3 + this.alpha * 0.7);
+        const length = Math.max(0, this.vy - 100) * 0.08;
+        glow(ctx, this.x, this.y, radius, radius + length, this.color, this.alpha ** 2 * 0.74);
     }
 }
 
@@ -75,12 +74,6 @@ export class ParticleSystem {
     }
 
     draw(ctx) {
-        // Draw additive for fire/explosion effect
-        const oldComposite = ctx.globalCompositeOperation;
-        ctx.globalCompositeOperation = 'lighter';
-        for (const p of this.particles) {
-            p.draw(ctx);
-        }
-        ctx.globalCompositeOperation = oldComposite;
+        for (const p of this.particles) p.draw(ctx);
     }
 }

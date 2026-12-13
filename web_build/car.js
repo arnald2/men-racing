@@ -1,7 +1,8 @@
 // --- car.js ---
+import { carLight, glow, headlights, reflect } from './lighting.js?v=8';
 import { FRICTION, DRAG, randRange, clamp } from './utils.js?v=7';
-import { ParticleSystem } from './particles.js?v=7';
-import { Input } from './input.js?v=7';
+import { ParticleSystem } from './particles.js?v=8';
+import { Input } from './input.js?v=8';
 
 // Helper to manipulate hex colors for realistic metallic paint gradients
 function adjustColor(hex, amount) {
@@ -396,6 +397,7 @@ export class Car {
             visualTime: this.visualTime,
             steerAngle: this.steerAngle,
             wheelieAmount: this.wheelieAmount,
+            light: carLight(this, this.game.streetlights),
             lightsOn: true
         });
 
@@ -428,6 +430,7 @@ export class Car {
             steerAngle = 0,
             wheelieAmount = 0,
             lightsOn = true,
+            light = null,
             isTraffic = false
         } = opts;
 
@@ -462,48 +465,11 @@ export class Car {
             ctx.save();
             ctx.globalCompositeOperation = 'screen';
 
-            // --- Front Headlight Cones (spread wider & softer when nose tilts up in a wheelie!) ---
-            const beamLength = (isTraffic ? 120 : 195) * (1 - wheelieAmount * 0.25);
-            const beamSpread = 26 + wheelieAmount * 22;
-            const headAlpha = (isTraffic ? 0.32 : 0.50) * (1 - wheelieAmount * 0.3);
-            const headGrad = ctx.createLinearGradient(0, 6 - noseLift, 0, -beamLength - noseLift);
-            headGrad.addColorStop(0.0, `rgba(235, 250, 255, ${headAlpha})`);
-            headGrad.addColorStop(0.18, `rgba(185, 235, 255, ${headAlpha * 0.55})`);
-            headGrad.addColorStop(0.55, `rgba(135, 215, 255, ${headAlpha * 0.2})`);
-            headGrad.addColorStop(1.0, 'rgba(135, 215, 255, 0.0)');
-
-            ctx.fillStyle = headGrad;
-
-            // Left Headlight Cone
-            ctx.beginPath();
-            ctx.moveTo(6, 5 - noseLift);
-            ctx.lineTo(13, 5 - noseLift);
-            ctx.lineTo(25 + beamSpread * 0.4, -beamLength - noseLift);
-            ctx.lineTo(-beamSpread, -beamLength - noseLift);
-            ctx.closePath();
-            ctx.fill();
-
-            // Right Headlight Cone
-            ctx.beginPath();
-            ctx.moveTo(W - 13, 5 - noseLift);
-            ctx.lineTo(W - 6, 5 - noseLift);
-            ctx.lineTo(W + beamSpread, -beamLength - noseLift);
-            ctx.lineTo(W - 25 - beamSpread * 0.4, -beamLength - noseLift);
-            ctx.closePath();
-            ctx.fill();
-
-            // --- Rear Taillight / Brake Light Ground Glow ---
-            const brakeIntensity = isBraking ? 0.68 : (isBrakingOrIdle ? 0.45 : 0.22);
-            const brakeRadius = isBraking ? 34 : (isBrakingOrIdle ? 26 : 16);
+            headlights(ctx, W / 2, 5 - noseLift, wheelieAmount, isTraffic);
+            const intensity = isBraking ? 1 : (isBrakingOrIdle ? 0.74 : 0.42);
             for (const tx of [10, W - 10]) {
-                const tailGrad = ctx.createRadialGradient(tx, H + 2, 2, tx, H + 8, brakeRadius);
-                tailGrad.addColorStop(0, `rgba(255, 25, 65, ${brakeIntensity})`);
-                tailGrad.addColorStop(0.5, `rgba(255, 10, 40, ${brakeIntensity * 0.45})`);
-                tailGrad.addColorStop(1, 'rgba(255, 0, 30, 0)');
-                ctx.fillStyle = tailGrad;
-                ctx.beginPath();
-                ctx.arc(tx, H + 6, brakeRadius, 0, Math.PI * 2);
-                ctx.fill();
+                glow(ctx, tx, H + 7, 26, 51, '#ff082e', intensity * 0.6);
+                reflect(ctx, tx, H - 10, 32, 96, 'red', intensity);
             }
 
             // --- Boost Afterburner Ground Illumination ---
@@ -524,6 +490,14 @@ export class Car {
         // =========================================================================
         // 2. GROUND SHADOW & EXPOSED FRONT UNDERCARRIAGE DURING WHEELIE
         // =========================================================================
+        if (light) {
+            ctx.save();
+            ctx.globalAlpha *= light.strength * 0.78;
+            ctx.fillStyle = '#020611';
+            roundedRectPath(ctx, -4 + light.dx * 0.13, 2 + light.dy * 0.13, W + 8, H + 2, 12);
+            ctx.fill();
+            ctx.restore();
+        }
         // Ground shadow stays on the asphalt even when the nose lifts up!
         ctx.fillStyle = "rgba(0, 0, 0, 0.52)";
         roundedRectPath(ctx, -2.5, 4 + wheelieAmount * 4, W + 5, H + 1, 10);
@@ -1031,6 +1005,17 @@ export class Car {
         }
 
         // =========================================================================
+        if (light) {
+            ctx.save();
+            roundedRectPath(ctx, 2, 2, W - 4, H - 6, 9);
+            ctx.clip();
+            const highlightY = H / 2 - light.dy * 0.48;
+            const nearEdge = light.dx > 0 ? 3 : W - 3;
+            glow(ctx, nearEdge, highlightY, 46, 42, light.color, light.strength * 0.56);
+            glow(ctx, nearEdge, highlightY, 58, 5, light.color, light.strength * 0.7);
+            ctx.restore();
+        }
+
         // 10. HEADLIGHT & TAILLIGHT ASSEMBLIES ON BODY
         // =========================================================================
         ctx.fillStyle = "#090d16";
@@ -1072,8 +1057,12 @@ export class Car {
         roundedRectPath(ctx, 4.5, 76.2, W - 9.0, 3.0, 1.2);
         ctx.fill();
 
-        // Fast zero-allocation brake/taillight halo
         if (lightsOn) {
+            for (const tx of [9, W - 9]) {
+                glow(ctx, tx, 5, 18, 22, '#84dfff', 0.72);
+                glow(ctx, tx, 5, 23, 2, '#bbfaff', 0.87);
+                glow(ctx, tx, 77, 17, 14, '#ff173b', isBraking ? 1 : 0.6);
+            }
             ctx.fillStyle = isBraking ? "rgba(255, 23, 68, 0.42)" : "rgba(255, 23, 68, 0.22)";
             roundedRectPath(ctx, 3.5, 75.0, 14.0, 5.2, 2.5);
             ctx.fill();
@@ -1142,29 +1131,7 @@ export class Car {
             ctx.save();
             ctx.globalCompositeOperation = 'screen';
 
-            const beamLen = 95;
-            const headGrad = ctx.createLinearGradient(0, 4, 0, -beamLen);
-            headGrad.addColorStop(0.0, 'rgba(255, 245, 200, 0.30)');
-            headGrad.addColorStop(0.4, 'rgba(255, 240, 185, 0.12)');
-            headGrad.addColorStop(1.0, 'rgba(255, 240, 185, 0.0)');
-            ctx.fillStyle = headGrad;
-
-            // Left & Right warm halogen cones
-            ctx.beginPath();
-            ctx.moveTo(5, 4);
-            ctx.lineTo(12, 4);
-            ctx.lineTo(18, -beamLen);
-            ctx.lineTo(-12, -beamLen);
-            ctx.closePath();
-            ctx.fill();
-
-            ctx.beginPath();
-            ctx.moveTo(W - 12, 4);
-            ctx.lineTo(W - 5, 4);
-            ctx.lineTo(W + 12, -beamLen);
-            ctx.lineTo(W - 18, -beamLen);
-            ctx.closePath();
-            ctx.fill();
+            headlights(ctx, W / 2, 4, 0, true);
 
             // Subtle rear red taillight glow
             for (const tx of [8, W - 8]) {
@@ -1352,6 +1319,12 @@ export class Car {
         ctx.fillStyle = "#1e272e";
         ctx.fillRect(13.0, 3.4, W - 26.0, 2.2);
 
+        if (lightsOn) {
+            for (const tx of [8, W - 8]) {
+                glow(ctx, tx, 4, 15, 16, '#ffd889', 0.65);
+                glow(ctx, tx, H - 2, 15, 16, '#ff2635', 0.47);
+            }
+        }
         // Standard red corner taillights + amber turn signal tips
         ctx.fillStyle = lightsOn ? "#e11d48" : "#7f1d1d";
         ctx.fillRect(4.5, H - 5.2, 8.0, 2.4);

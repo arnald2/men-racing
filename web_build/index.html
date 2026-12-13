@@ -3,8 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Meng Racing - HTML5</title>
-    <link rel="stylesheet" href="style.css?v=7">
+    <title>Meng Racing</title>
+    <link rel="preload" as="image" href="hialeah.webp">
+    <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
     <div id="game-container">
@@ -13,7 +14,7 @@
             <!-- P1 UI -->
             <div id="p1-panel" class="panel">
                 <h2>PLAYER 1</h2>
-                <div class="stat-row">Speed: <span id="p1-speed">0</span> MPH</div>
+                <div class="stat-row"><span id="p1-speed">0</span> MPH</div>
                 <div class="bar-container">
                     <label>FUEL</label>
                     <div class="bar-bg"><div id="p1-fuel" class="bar-fill fuel"></div></div>
@@ -32,7 +33,7 @@
             <!-- P2 UI -->
             <div id="p2-panel" class="panel right">
                 <h2>COMPUTER</h2>
-                <div class="stat-row">Speed: <span id="p2-speed">0</span> MPH</div>
+                <div class="stat-row"><span id="p2-speed">0</span> MPH</div>
                 <div class="bar-container">
                     <label>FUEL</label>
                     <div class="bar-bg"><div id="p2-fuel" class="bar-fill fuel"></div></div>
@@ -46,7 +47,15 @@
             <!-- Center Messages -->
             <div id="center-message"></div>
         </div>
+        <button id="music" type="button" aria-label="Music — El especulador"
+                aria-pressed="false" aria-keyshortcuts="R" title="Toggle El especulador (R)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M9 18V6l12-3v12M9 10l12-3"/>
+                <ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="18" cy="15" rx="3" ry="2.5"/>
+            </svg>
+            <span aria-live="polite">Music off</span><kbd>R</kbd>
+        </button>
     </div>
-    <script type="module" src="main.js?v=7"></script>
+    <script type="module" src="main.js?v=8"></script>
 </body>
 </html>
