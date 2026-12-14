@@ -7,7 +7,7 @@ function surface(w, h) {
 }
 
 const halos = new Map();
-export function glow(ctx, x, y, rx, ry, color, amount) {
+export function haloSprite(color) {
     let sprite = halos.get(color);
     if (!sprite) {
         const g = surface(160, 160);
@@ -20,6 +20,11 @@ export function glow(ctx, x, y, rx, ry, color, amount) {
         sprite = g.canvas;
         halos.set(color, sprite);
     }
+    return sprite;
+}
+
+export function glow(ctx, x, y, rx, ry, color, amount) {
+    const sprite = haloSprite(color);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha *= amount;

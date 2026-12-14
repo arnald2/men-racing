@@ -1,22 +1,26 @@
 // --- main.js ---
 import './music.js?v=8';
-import { drawMenu, menuHit } from './menu.js?v=8';
-import { glow, lightStreet, makeRoad, reflect } from './lighting.js?v=8';
+import { shopsForBlock, paintShops, streetSigns } from './roadside.js?v=10';
+import { drawMenu, menuHit } from './menu.js?v=11';
+import { glow, lightStreet, makeRoad, reflect } from './lighting.js?v=10';
 import { CAR_TYPES, randRange, clamp } from './utils.js?v=7';
 import { Input } from './input.js?v=8';
-import { Car } from './car.js?v=8';
-import { AIController } from './ai.js?v=7';
-import { ParticleSystem } from './particles.js?v=8';
+import { PHYSICS_STEP } from './motion.js?v=11';
+import { resolveRacerContact } from './contact.js?v=10';
+import { Car } from './car.js?v=11';
+import { AIController } from './ai.js?v=11';
+import { ParticleSystem } from './particles.js?v=10';
 import {
+    drawVictory,
     drawFlyingAccessory,
     drawDriverFlying,
     drawDriverSplatOnGlass
-} from './drivers.js?v=7';
+} from './drivers.js?v=10';
 
 class Game {
     constructor() {
         this.canvas = document.getElementById('gameCanvas');
-        this.ctx = this.canvas.getContext('2d');
+        this.ctx = this.canvas.getContext('2d', { alpha: false });
 
         // States: MENU, RACING, FINISHED
         this.gameState = 'MENU';
@@ -46,7 +50,9 @@ class Game {
         this.countdownTime = 3.0; // Seconds
 
         // Game World & 4-Lane W 49th Street Dimensions
+        this.startY = 600;
         this.finishLineY = -12000;
+        this.gridQueue = null;
         this.roadWidth = 340;
         this.asphalt = this.ctx.createPattern(makeRoad(this.roadWidth), 'repeat');
         this.vignette = this.ctx.createRadialGradient(640, 370, 205, 640, 370, 760);
@@ -80,7 +86,8 @@ class Game {
         // Funny Driver Camera-Splat (Player) & Fast Non-Distracting Camera-Bounce (Opponent)
         this.driverSplat = null;
         this.opponentBounce = null;
-        this.pendingEndMessage = null;
+        this.winner = null;
+        this.victoryFrame = null;
 
         // UI Elements
         this.ui = {
@@ -103,7 +110,8 @@ class Game {
         // Hide UI initially
         document.getElementById('ui-layer').style.display = 'none';
 
-        this.lastTime = 0;
+        this.lastTime = null;
+        this.accumulator = 0;
 
         // Bind loop
         this.loop = this.loop.bind(this);
@@ -116,12 +124,14 @@ class Game {
         this.raceStarted = false;
         this.raceFinished = false;
         this.countdownTime = 3.0;
+        this.statusBannerTimer = 0;
         this.speedBlurAmount = 0.0;
         this.cameraLeadOffset = 0.0;
         this.carTrailHistory = [];
         this.driverSplat = null;
         this.opponentBounce = null;
-        this.pendingEndMessage = null;
+        this.winner = null;
+        this.victoryFrame = null;
 
         // Show UI
         document.getElementById('ui-layer').style.display = 'flex';
@@ -129,7 +139,7 @@ class Game {
         this.ui.centerMsg.style.fontSize = "5em";
 
         // Init Cars & Selected Douchey Meng Drivers
-        const startY = 600;
+        const startY = this.startY;
         const playerStats = CAR_TYPES[this.selectedCarIndex];
         this.playerDriver = playerStats.driver;
 
@@ -148,8 +158,9 @@ class Game {
 
         this.aiController = new AIController(this.car2);
 
-        // Generate dynamic roadside environment, traffic & red-light intersections
-        this.generateEnvironment();
+        // If the player starts immediately, build any missing scenery on demand.
+        if (!this.gridQueue) this.generateEnvironment();
+        this.gridQueue = null;
     }
 
     returnToMenu() {
@@ -158,7 +169,8 @@ class Game {
         this.raceFinished = false;
         this.driverSplat = null;
         this.opponentBounce = null;
-        this.pendingEndMessage = null;
+        this.winner = null;
+        this.victoryFrame = null;
         this.lastInputTime = 0;
         this.ui.centerMsg.textContent = "";
         document.getElementById('ui-layer').style.display = 'none';
@@ -192,28 +204,22 @@ class Game {
         const cameraY = this.car1.y - (this.canvas.height * 0.72) - this.cameraLeadOffset;
 
         if (isPlayer) {
-            const rivalName = this.aiDriver ? this.aiDriver.firstName : "COMPUTER";
-            const msg = reason === "CRASH"
-                ? `💥 TRAFFIC WRECK! 💥\n\nYOU CRASHED & EXPLODED!\n${rivalName} WINS!`
-                : `💥 KABOOM! 💥\n\nENGINE OVERHEATED!\n${rivalName} WINS!`;
-
-            // Trigger the hilarious player-driver camera-splat & comical slide-down animation!
             const screenX = this.car1.x + this.car1.width / 2;
             const screenY = (this.car1.y + this.car1.height / 2) - cameraY;
             this.triggerDriverSplat(screenX, screenY, this.playerDriver, reason);
 
-            // End race immediately (so Enter restarts anytime), reveal big banner after the splat slides down!
+            // Rematch is available immediately. Finish the crash animation before the podium.
             this.raceFinished = true;
             this.gameState = 'FINISHED';
             this.statusBannerTimer = 0;
             this.ui.centerMsg.textContent = "";
-            this.pendingEndMessage = msg + "\n\nENTER: RESTART  |  M: SWITCH MENG";
+            this.opponentBounce = null;
         } else {
             // Rival crashed or overheated: do NOT end the race early!
             // Trigger a FAST, off-center, non-distracting rival camera bounce ("BOING!") while you keep driving!
             const screenX = clamp(this.car2.x + this.car2.width / 2, 180, this.canvas.width - 180);
             const screenY = clamp((this.car2.y + this.car2.height / 2) - cameraY, 80, this.canvas.height - 60);
-            this.triggerOpponentBounce(screenX, screenY, this.aiDriver, reason);
+            this.triggerOpponentBounce(screenX, screenY, this.aiDriver);
 
             const rivalName = this.aiDriver ? this.aiDriver.firstName : "RIVAL";
             this.ui.centerMsg.style.fontSize = "2.1em";
@@ -224,7 +230,7 @@ class Game {
         }
     }
 
-    triggerOpponentBounce(startX, startY, driver, reason = "CRASH") {
+    triggerOpponentBounce(startX, startY, driver) {
         // Fast, punchy, off-center camera bounce so it's hilarious WITHOUT distracting your driving!
         const impactX = this.canvas.width * 0.77;
         const impactY = this.canvas.height * 0.30;
@@ -252,7 +258,6 @@ class Game {
             impactX,
             impactY,
             driver: driver || CAR_TYPES[1].driver,
-            reason,
             impactTap: 0,
             hitTriggered: false,
             cracks,
@@ -354,7 +359,6 @@ class Game {
             slideVy: 0,
             impactShake: 0,
             hitTriggered: false,
-            bannerShown: false,
             cracks,
             ringCracks,
             smokePuffs: [],
@@ -444,74 +448,40 @@ class Game {
             }
         }
 
-        // Reveal the centered Game Over banner once the driver has slid mostly off the bottom of the screen
-        if (!ds.bannerShown && this.pendingEndMessage && (ds.impactY + ds.slideDist > this.canvas.height - 40 || ds.t >= 3.4)) {
-            ds.bannerShown = true;
-            this.ui.centerMsg.textContent = this.pendingEndMessage;
-            this.ui.centerMsg.style.fontSize = "3em";
+        if (ds.impactY + ds.slideDist > this.canvas.height - 40 || ds.t >= 3.4) {
+            this.driverSplat = null;
+            this.endRace(this.car2.hasExploded ? null : this.aiDriver);
         }
     }
 
     checkFinish() {
         if (this.raceFinished) return;
 
-        const rivalName = this.aiDriver ? this.aiDriver.firstName : "COMPUTER";
-        if (this.car1.y < this.finishLineY && !this.car1.hasExploded) {
-            this.car1.hasFinished = true;
-            // Funny salty-loser camera bounce when you beat the rival Meng across the finish line!
-            if (!this.opponentBounce || !this.opponentBounce.active) {
-                const cameraY = this.car1.y - (this.canvas.height * 0.72) - this.cameraLeadOffset;
-                const sx = clamp(this.car2.x + this.car2.width / 2, 220, this.canvas.width - 220);
-                const sy = clamp((this.car2.y + this.car2.height / 2) - cameraY, 120, this.canvas.height - 80);
-                this.triggerOpponentBounce(sx, sy, this.aiDriver, "LOST");
-            }
-            this.endRace(`YOU SMOKED ${rivalName}! 🏁`);
-        } else if (this.car2.y < this.finishLineY && !this.car2.hasExploded) {
-            this.car2.hasFinished = true;
-            this.endRace(`${rivalName} WINS! 🏁`);
-        }
+        const crossed = car => car.y < this.finishLineY && !car.hasExploded;
+        if (!crossed(this.car1) && !crossed(this.car2)) return;
+        // If both noses cross in one tick, compare when each reached the stripe.
+        const crossingTime = car => (car.prevY - this.finishLineY) / (car.prevY - car.y);
+        const playerWon = crossed(this.car1) && (!crossed(this.car2) ||
+            crossingTime(this.car1) <= crossingTime(this.car2));
+        const winner = playerWon ? this.car1 : this.car2;
+        winner.hasFinished = true;
+        this.endRace(playerWon ? this.playerDriver : this.aiDriver);
     }
 
-    endRace(message) {
+    endRace(driver) {
         this.raceFinished = true;
         this.gameState = 'FINISHED';
         this.statusBannerTimer = 0;
-        this.ui.centerMsg.textContent = message + "\n\nENTER: RESTART  |  M: SWITCH MENG";
-        this.ui.centerMsg.style.fontSize = "2.8em";
-    }
-
-    reset() {
-        this.gameState = 'RACING';
-        this.raceStarted = false;
-        this.raceFinished = false;
-        this.countdownTime = 3.0;
-        this.statusBannerTimer = 0;
-        this.speedBlurAmount = 0.0;
-        this.cameraLeadOffset = 0.0;
-        this.carTrailHistory = [];
-        this.driverSplat = null;
         this.opponentBounce = null;
-        this.pendingEndMessage = null;
-
-        const startY = 600;
-        const playerStats = CAR_TYPES[this.selectedCarIndex];
-        this.playerDriver = playerStats.driver;
-        this.car1 = new Car(this, this.canvas.width / 2 - 80, startY, false, playerStats.color);
-
-        const aiIndex = (this.selectedCarIndex + 1) % CAR_TYPES.length;
-        const aiStats = CAR_TYPES[aiIndex];
-        this.aiDriver = aiStats.driver;
-        this.car2 = new Car(this, this.canvas.width / 2 + 36, startY, true, aiStats.color);
-
-        if (this.ui.p1.title) this.ui.p1.title.textContent = `YOU: ${this.playerDriver.firstName}`;
-        if (this.ui.p2.title) this.ui.p2.title.textContent = `RIVAL: ${this.aiDriver.firstName}`;
-
-        this.aiController = new AIController(this.car2);
-
-        this.ui.centerMsg.textContent = "";
-        this.ui.centerMsg.style.fontSize = "5em";
-
-        this.generateEnvironment();
+        this.winner = driver;
+        this.victoryTime = 0;
+        if (driver) {
+            this.ui.centerMsg.textContent = '';
+            document.getElementById('ui-layer').style.display = 'none';
+        } else {
+            this.ui.centerMsg.style.fontSize = '2.8em';
+            this.ui.centerMsg.textContent = 'BOTH WRECKED!\n\nENTER: REMATCH  |  M: SWITCH MENG';
+        }
     }
 
     updateTrafficAndCollisions(dt) {
@@ -542,6 +512,7 @@ class Game {
                     break;
                 }
             }
+            tc.isBraking = blockedByRedLight;
             if (!blockedByRedLight) {
                 tc.y -= tc.speed * dt;
                 tc.wheelPhase += tc.speed * 0.42 * dt;
@@ -564,18 +535,7 @@ class Game {
             }
         }
 
-        // 3. Check Player vs AI side-by-side bump
-        if (!this.car1.hasExploded && !this.car2.hasExploded) {
-            const dx = (this.car1.x + this.car1.width / 2) - (this.car2.x + this.car2.width / 2);
-            const dy = Math.abs((this.car1.y + this.car1.height / 2) - (this.car2.y + this.car2.height / 2));
-            if (Math.abs(dx) < 38 && dy < 70) {
-                const push = dx >= 0 ? 1 : -1;
-                this.car1.x += push * 4;
-                this.car2.x -= push * 4;
-                this.car1.velocity.x = push * 90;
-                this.car2.velocity.x = -push * 90;
-            }
-        }
+        resolveRacerContact(this.car1, this.car2);
 
         // 4. Check Race Cars vs Traffic Cars & Cross-Street Cars (Forgiving inner hitbox)
         const racers = [this.car1, this.car2];
@@ -657,13 +617,23 @@ class Game {
         // Restart or Switch Character Logic (Finished State)
         if (this.gameState === 'FINISHED' || this.raceFinished) {
             if (Input.isPressed('enter')) {
-                this.reset();
+                this.startRace();
                 return;
             }
             if (Input.isPressed('m') || Input.isPressed('escape')) {
                 this.returnToMenu();
                 return;
             }
+            // Freeze the race for either winner. Only the crash effects or dance advance.
+            if (this.driverSplat) {
+                this.car1.particles.update(dt);
+                this.car2.particles.update(dt);
+                this.worldParticles.update(dt);
+                this.updateDriverSplat(dt);
+            } else if (this.winner) {
+                this.victoryTime += dt;
+            }
+            return;
         }
 
         // Clear temporary status banner (e.g. when AI crashes mid-race)
@@ -683,20 +653,16 @@ class Game {
                 this.ui.centerMsg.textContent = "";
             } else {
                 const count = Math.ceil(this.countdownTime);
-                this.ui.centerMsg.textContent = count > 0 ? count : "GO!";
+                if (this.ui.centerMsg.textContent !== String(count)) this.ui.centerMsg.textContent = count;
             }
         }
 
         // Entities
         if (this.car1) this.car1.update(dt);
         if (this.car2) this.car2.update(dt);
-        if (this.aiController) this.aiController.update(dt);
-
         this.updateTrafficAndCollisions(dt);
+        if (this.aiController && !this.raceFinished) this.aiController.update(dt);
 
-        if (this.driverSplat && this.driverSplat.active) {
-            this.updateDriverSplat(dt);
-        }
         if (this.opponentBounce && this.opponentBounce.active) {
             this.updateOpponentBounce(dt);
         }
@@ -704,15 +670,16 @@ class Game {
         // Update High-Speed Blur & NOS Afterimage Trail
         if (this.car1) {
             const p1Speed = this.car1.getSpeed();
-            const targetBlur = this.car1.isBoosting
+            const boosting = this.car1.isBoosting && !this.car1.blocked;
+            const targetBlur = boosting
                 ? clamp((p1Speed - 280) / 520, 0.45, 1.0)
                 : clamp((p1Speed - 420) / 350, 0.0, 0.35);
             this.speedBlurAmount += (targetBlur - this.speedBlurAmount) * Math.min(1, dt * 8.0);
 
-            const targetCamLead = this.car1.isBoosting ? 75.0 : clamp((p1Speed - 250) * 0.12, 0, 35);
+            const targetCamLead = boosting ? 75.0 : clamp((p1Speed - 250) * 0.12, 0, 35);
             this.cameraLeadOffset += (targetCamLead - this.cameraLeadOffset) * Math.min(1, dt * 5.0);
 
-            if (this.car1.isBoosting && !this.car1.hasExploded) {
+            if (boosting && !this.car1.hasExploded) {
                 this.carTrailHistory.unshift({
                     x: this.car1.x,
                     y: this.car1.y,
@@ -739,24 +706,30 @@ class Game {
     updateUI(car, uiElements) {
         // Convert pixel speed to exciting street MPH readout
         const mph = Math.floor(car.getSpeed() * 0.24);
-        uiElements.speed.textContent = mph;
-        uiElements.fuel.style.width = `${car.rocketFuel}%`;
-        uiElements.temp.style.width = `${car.temperature}%`;
-
-        // Fuel Bar Warning (Empty or Low Fuel)
-        if (car.rocketFuel <= 0) {
-            uiElements.fuel.parentElement.style.border = "2px solid #ff4757";
-        } else if (car.rocketFuel <= 22) {
-            uiElements.fuel.parentElement.style.border = "2px solid #ffa502";
-        } else {
-            uiElements.fuel.parentElement.style.border = "none";
+        if (uiElements.mph !== mph) {
+            uiElements.speed.textContent = mph;
+            uiElements.mph = mph;
         }
-
-        // Temp Bar Color Warning
-        if (car.temperature > car.dangerTemperature) {
-            uiElements.temp.parentElement.style.border = "2px solid red";
-        } else {
-            uiElements.temp.parentElement.style.border = "none";
+        const fuel = Math.ceil(car.rocketFuel);
+        const temp = Math.floor(car.temperature);
+        if (uiElements.fuelPercent !== fuel) {
+            uiElements.fuel.style.width = `${fuel}%`;
+            uiElements.fuelPercent = fuel;
+        }
+        if (uiElements.tempPercent !== temp) {
+            uiElements.temp.style.width = `${temp}%`;
+            uiElements.tempPercent = temp;
+        }
+        const fuelBorder = car.rocketFuel <= 0 ? '2px solid #ff4757' :
+            car.rocketFuel <= 22 ? '2px solid #ffa502' : 'none';
+        const tempBorder = car.temperature > car.dangerTemperature ? '2px solid red' : 'none';
+        if (uiElements.fuelBorder !== fuelBorder) {
+            uiElements.fuel.parentElement.style.border = fuelBorder;
+            uiElements.fuelBorder = fuelBorder;
+        }
+        if (uiElements.tempBorder !== tempBorder) {
+            uiElements.temp.parentElement.style.border = tempBorder;
+            uiElements.tempBorder = tempBorder;
         }
     }
 
@@ -790,7 +763,7 @@ class Game {
         };
     }
 
-    createStripMallObject(side, yTop, height, roadX, roadWidth, storeBrands, plazaNames) {
+    createStripMallObject(side, yTop, height, roadX, roadWidth, bays) {
         // Scaled 1:1 with real 80x42 ground-level cars:
         // 20px colonnade walkway + 94px parking stalls + 96px drive aisle = 210px lot
         const parkW = 210;
@@ -798,21 +771,7 @@ class Game {
         const parkX = side === 'left' ? (roadX - 35 - parkW) : (roadX + roadWidth + 35);
         const bldgX = side === 'left' ? (parkX - bldgW) : (parkX + parkW);
 
-        const stuccoPalettes = [
-            { wall: '#f7efe1', trim: '#c85a32', roof: '#d5d8dc', tile: '#b84a27' },
-            { wall: '#f5d6c6', trim: '#a93226', roof: '#cbd0d6', tile: '#a04000' },
-            { wall: '#f9ebae', trim: '#b7950b', roof: '#d0d3d4', tile: '#ba4a00' },
-            { wall: '#eaecee', trim: '#2471a3', roof: '#bfc9ca', tile: '#c0392b' },
-            { wall: '#f2e3c6', trim: '#1e8449', roof: '#cfd4d8', tile: '#af4625' }
-        ];
-        const palette = stuccoPalettes[Math.floor(Math.random() * stuccoPalettes.length)];
-
-        const numBays = height >= 415 ? 4 : 3;
-        const shuffled = [...storeBrands].sort(() => 0.5 - Math.random());
-        const bays = [];
-        for (let b = 0; b < numBays; b++) {
-            bays.push(shuffled[b % shuffled.length]);
-        }
+        const patio = ['cafe', 'juice'].includes(bays[0].style);
 
         // Full-size stalls (56px wide x 94px deep) to fit full 42x80 parked cars cleanly
         const stallStep = 56;
@@ -830,7 +789,7 @@ class Game {
         let stallIndex = 0;
         for (let sy = startStallY; sy <= endStallY - stallStep + 2; sy += stallStep) {
             const isHandicap = (stallIndex === Math.floor(totalStalls / 2));
-            if (Math.random() < 0.72) {
+            if ((!patio || stallIndex >= 2) && Math.random() < 0.78) {
                 parkedCars.push({
                     stallY: sy,
                     color: parkedColors[Math.floor(Math.random() * parkedColors.length)],
@@ -843,8 +802,6 @@ class Game {
             stallIndex++;
         }
 
-        const plazaName = plazaNames[Math.floor(Math.random() * plazaNames.length)];
-
         return {
             x: side === 'left' ? bldgX : parkX,
             y: yTop,
@@ -856,15 +813,26 @@ class Game {
             bldgW,
             type: 'strip_mall',
             side,
-            palette,
+            patio,
             bays,
             parkedCars,
-            plazaName,
             driveways: [
                 { y: yTop + 12, h: 46 },
                 { y: yTop + height - 58, h: 46 }
             ]
         };
+    }
+
+    prepareGrid() {
+        // Amortize the initial storefronts and palms across the driver selection screen.
+        if (!this.gridQueue) {
+            this.generateEnvironment();
+            const top = this.startY - this.canvas.height * 0.72;
+            this.gridQueue = this.envObjects.filter(obj =>
+                (obj.type === 'strip_mall' || obj.type === 'tree_palm') && obj.y + obj.h + 120 > top);
+        }
+        const obj = this.gridQueue.shift();
+        if (obj) this.cacheScenery(obj);
     }
 
     generateEnvironment() {
@@ -879,7 +847,7 @@ class Game {
         const roadWidth = this.roadWidth;
 
         // 1. Generate organic ground patches
-        const trackLength = 600 - (this.finishLineY - 1000);
+        const trackLength = this.startY - (this.finishLineY - 1000);
         const detailCount = Math.floor(trackLength / 35);
 
         for (let i = 0; i < detailCount; i++) {
@@ -897,33 +865,9 @@ class Game {
             this.groundDetails.push({ x, y, size, color, type });
         }
 
-        // Authentic W 49th Street (Hialeah) Storefront Brands
-        const storeBrands = [
-            { name: "ÑOO QUE BARATO", sub: "DISCOUNT DEPT", neonColor: "#ffeb3b", awningColor: "#d32f2f", striped: true },
-            { name: "LA CARRETA", sub: "CUBAN CUISINE", neonColor: "#ff5252", awningColor: "#b71c1c", hasVentanita: true },
-            { name: "CAFE CUBANO", sub: "VENTANITA 24H", neonColor: "#ff9f43", awningColor: "#d35400", hasVentanita: true },
-            { name: "FLANIGAN'S", sub: "SEAFOOD BAR", neonColor: "#2ed573", awningColor: "#1b5e20", striped: false },
-            { name: "SEDANO'S", sub: "SUPERMARKET", neonColor: "#ff4757", awningColor: "#1565c0", striped: true },
-            { name: "PANADERIA", sub: "PASTELITOS & PAN", neonColor: "#ffd180", awningColor: "#e65100", striped: true },
-            { name: "BOTANICA", sub: "SAN LAZARO", neonColor: "#e056fd", awningColor: "#6a1b9a", striped: false },
-            { name: "PELUQUERIA", sub: "BARBER SHOP", neonColor: "#54a0ff", awningColor: "#2c3e50", isBarber: true },
-            { name: "JOYERIA ORO", sub: "14K & 18K GOLD", neonColor: "#feca57", awningColor: "#8d6e63", striped: false },
-            { name: "ENVIO EXPRESS", sub: "GIROS & PAQUETES", neonColor: "#00d2d3", awningColor: "#006266", striped: true },
-            { name: "FARMACIA", sub: "DISCOUNT MEDS", neonColor: "#1dd1a1", awningColor: "#10ac84", striped: false }
-        ];
-
-        const plazaNames = [
-            "PALM SPRINGS MILE",
-            "PLAZA W 49TH ST",
-            "HIALEAH PLAZA",
-            "CENTRO COMERCIAL",
-            "LAS PALMAS PLAZA",
-            "EL SOL SHOPPING"
-        ];
-
         const billboardSlogans = [
-            "W 49TH STREET", "HIALEAH DRAGS", "CAFE CON LECHE", "PALM SPRINGS MILE",
-            "ÑOO QUE BARATO!", "MAX BOOST!", "LA VENTANITA", "DANGER ZONE", "NO SPEED LIMIT"
+            'PERO LIKE…', '¿Y EL CAFÉ?', 'DALE, MENG!', 'POWERED BY COLADA',
+            '305 TILL I DIE', 'NO HAY BREAK', '¡ASERE, FRENA!'
         ];
 
         // 2. Intersecting Hialeah Cross-Avenues with RED LIGHTS & Active Cross-Traffic!
@@ -1069,18 +1013,28 @@ class Game {
         for (const side of ['left', 'right']) {
             let cursorY = 760;
             let blockCounter = 0;
+            let mallIndex = 0;
+            let lastCrossing = null;
 
             while (cursorY > this.finishLineY - 600) {
-                const roll = (blockCounter % 3 !== 2) ? 0.1 : Math.random();
+                // Reserve the first shopping plaza after each crossing for its landmark.
+                const crossing = this.sideStreets.findLast(cs => cs.y > cursorY);
+                const newDistrict = crossing && crossing !== lastCrossing;
+                const roll = newDistrict || blockCounter % 3 !== 2 ? 0.1 : Math.random();
 
                 if (roll < 0.65) {
-                    const mallH = Math.floor(randRange(380, 445));
+                    let mallH = Math.floor(randRange(370, 445));
+                    // Trim the last block to fill out the approach to an intersection.
+                    for (const cs of this.sideStreets) {
+                        const space = Math.floor(cursorY - cs.y - cs.h - 46);
+                        if (space >= 300) mallH = Math.min(mallH, space);
+                    }
                     const yTop = cursorY - mallH;
 
                     if (isZoneClear(yTop, cursorY)) {
-                        const mallObj = this.createStripMallObject(
-                            side, yTop, mallH, roadX, roadWidth, storeBrands, plazaNames
-                        );
+                        const shops = shopsForBlock(side, mallIndex++, newDistrict ? crossing.name : null);
+                        lastCrossing = crossing;
+                        const mallObj = this.createStripMallObject(side, yTop, mallH, roadX, roadWidth, shops);
                         this.envObjects.push(mallObj);
 
                         // Royal palms in the top & bottom landscaped planter islands of the parking lot
@@ -1120,7 +1074,7 @@ class Game {
                     }
                 } else {
                     const billH = 64;
-                    const billW = 108;
+                    const billW = 172;
                     const yTop = cursorY - billH;
                     if (isZoneClear(yTop, cursorY)) {
                         const x = side === 'left' ? roadX - billW - 48 : roadX + roadWidth + 48;
@@ -1131,8 +1085,8 @@ class Game {
                         });
                         for (let p = 0; p < 2; p++) {
                             const px = side === 'left'
-                                ? randRange(40, roadX - 180)
-                                : randRange(roadX + roadWidth + 130, this.canvas.width - 80);
+                                ? randRange(40, x - 88)
+                                : randRange(x + billW + 28, this.canvas.width - 80);
                             this.envObjects.push(this.generatePalmData(px, yTop - p * 35, side));
                         }
                         cursorY = yTop - randRange(55, 85);
@@ -1364,30 +1318,13 @@ class Game {
             ctx.fillRect(cx, cs.y - 12, 9, 10);
         }
 
-        // 6. Green Miami-Dade Street Name Signs on the intersection corners
-        const drawStreetSign = (sx, sy, label) => {
-            ctx.save();
-            ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
-            ctx.fillRect(sx - 24, sy + 2, 52, 13);
-            ctx.fillStyle = "#0b6623";
-            ctx.fillRect(sx - 26, sy - 6, 52, 13);
-            ctx.strokeStyle = "#ffffff";
-            ctx.lineWidth = 1;
-            ctx.strokeRect(sx - 26, sy - 6, 52, 13);
-            ctx.fillStyle = "#ffffff";
-            ctx.font = "bold 7.5px 'Segoe UI', sans-serif";
-            ctx.textAlign = "center";
-            ctx.fillText(label, sx, sy + 3);
-            ctx.restore();
-        };
-
-        drawStreetSign(roadX - 52, cs.y - 11, cs.name);
-        drawStreetSign(roadX + roadWidth + 52, cs.y + cs.h + 11, cs.name);
     }
 
     drawTrafficSignalsAndCrossCars(ctx, cs) {
         const roadX = this.roadX;
         const roadWidth = this.roadWidth;
+
+        streetSigns(ctx, roadX, roadWidth, cs);
 
         // 1. Draw Active Cross-Traffic Cars driving across the intersection (Full 80x42 size!)
         if (cs.crossCars) {
@@ -1452,14 +1389,45 @@ class Game {
         }
     }
 
+    cacheScenery(obj) {
+        if (obj.layer) return;
+        const layer = document.createElement('canvas');
+        if (obj.type === 'tree_palm') {
+            layer.width = 136;
+            layer.height = Math.ceil(obj.h) + 72;
+            const paint = layer.getContext('2d');
+            paint.translate(68 - (obj.x + obj.w / 2), layer.height - 24 - (obj.y + obj.h));
+            this.paintPalmTree(paint, obj);
+        } else {
+            // Include space for driveways, neon spill and parked headlights.
+            layer.width = obj.w + 176;
+            layer.height = obj.h + 176;
+            const paint = layer.getContext('2d');
+            paint.translate(88 - obj.x, 88 - Math.floor(obj.y));
+            this.paintStripMall(paint, obj);
+        }
+        obj.layer = layer;
+    }
+
     drawPalmTree(ctx, obj) {
+        // Paint the hundreds of individual leaflets once, then sway around the trunk base.
+        this.cacheScenery(obj);
+        const x = obj.x + obj.w / 2;
+        const y = obj.y + obj.h;
+        const sway = Math.sin(performance.now() * 0.0016 + obj.rotationOffset) * 0.028;
+        ctx.save();
+        ctx.transform(1, 0, sway, 1, x, y);
+        ctx.drawImage(obj.layer, -68, 24 - obj.layer.height);
+        ctx.restore();
+    }
+
+    paintPalmTree(ctx, obj) {
         const baseX = obj.x + obj.w / 2;
         const baseY = obj.y + obj.h;
         const cpX = baseX + obj.curveDirection * 14;
         const cpY = baseY - obj.h * 0.52;
         const crownX = baseX + obj.curveDirection * 6;
         const crownY = obj.y + 18;
-        const swayTime = performance.now() * 0.0016 + obj.rotationOffset;
 
         if (obj.hasPlanter) {
             ctx.fillStyle = "#95a5a6";
@@ -1555,8 +1523,7 @@ class Game {
                 const frond = obj.fronds[f];
                 if (frond.layer !== targetLayer) continue;
 
-                const sway = Math.sin(swayTime + f * 0.7) * 0.045;
-                const angle = frond.baseAngle + sway;
+                const angle = frond.baseAngle;
                 const len = obj.leafRadius * frond.lenMult * (targetLayer === 2 ? 0.88 : 1.0);
 
                 const perpAngle = angle + Math.PI * 0.5;
@@ -1611,26 +1578,15 @@ class Game {
     }
 
     drawStripMall(ctx, obj) {
-        // Include space for driveways, neon spill and parked headlights.
-        const x = obj.x - 88;
-        const y = Math.floor(obj.y) - 88;
-        if (!obj.layer) {
-            const layer = document.createElement('canvas');
-            layer.width = obj.w + 176;
-            layer.height = obj.h + 176;
-            const paint = layer.getContext('2d');
-            paint.translate(-x, -y);
-            this.paintStripMall(paint, obj);
-            obj.layer = layer;
-        }
-        ctx.drawImage(obj.layer, x, y);
+        this.cacheScenery(obj);
+        ctx.drawImage(obj.layer, obj.x - 88, Math.floor(obj.y) - 88);
     }
 
     paintStripMall(ctx, obj) {
         const roadX = this.roadX;
         const roadWidth = this.roadWidth;
         const isLeft = obj.side === 'left';
-        const { parkX, parkW, bldgX, bldgW, palette, bays, parkedCars, plazaName, driveways } = obj;
+        const { parkX, parkW, bldgX, bldgW, parkedCars, driveways } = obj;
 
         // 1. Paved Parking Lot & Driveway Aprons
         ctx.fillStyle = this.asphalt;
@@ -1764,181 +1720,7 @@ class Game {
         ctx.fillStyle = '#030c21a0';
         ctx.fillRect(parkX, obj.y, parkW, obj.h);
 
-        // 5. Main Strip Mall Building & Storefront Bays
-        ctx.fillStyle = "rgba(0, 0, 0, 0.38)";
-        ctx.fillRect(bldgX - 4, obj.y + 5, bldgW + 8, obj.h + 3);
-
-        ctx.fillStyle = palette.wall;
-        ctx.fillRect(bldgX, obj.y, bldgW, obj.h);
-
-        const parapetThickness = 10;
-        const roofInsetX = isLeft ? (bldgX + parapetThickness) : (bldgX + 26);
-        const roofInsetW = bldgW - parapetThickness - 26;
-        ctx.fillStyle = palette.roof;
-        ctx.fillRect(roofInsetX, obj.y + parapetThickness, roofInsetW, obj.h - parapetThickness * 2);
-        ctx.strokeStyle = "rgba(0, 0, 0, 0.22)";
-        ctx.lineWidth = 1;
-        ctx.strokeRect(roofInsetX, obj.y + parapetThickness, roofInsetW, obj.h - parapetThickness * 2);
-
-        ctx.fillStyle = '#07152acd';
-        ctx.fillRect(bldgX, obj.y, bldgW, obj.h);
-
-        const bayHeight = obj.h / bays.length;
-        const storefrontEdgeX = isLeft ? (bldgX + bldgW) : bldgX;
-
-        for (let i = 0; i < bays.length; i++) {
-            const bay = bays[i];
-            const bayY = obj.y + i * bayHeight;
-
-            ctx.fillStyle = "rgba(255, 225, 150, 0.16)";
-            ctx.fillRect(walkX - 2, bayY + 4, walkW + 4, bayHeight - 8);
-
-            const glassW = 6;
-            const glassX = isLeft ? (storefrontEdgeX - glassW) : storefrontEdgeX;
-            ctx.fillStyle = "#ffecb3";
-            ctx.fillRect(glassX, bayY + 8, glassW, bayHeight - 16);
-            ctx.strokeStyle = "#2f3542";
-            ctx.lineWidth = 1;
-            ctx.strokeRect(glassX, bayY + 8, glassW, bayHeight - 16);
-
-            if (bay.hasVentanita) {
-                const counterX = isLeft ? walkX + 2 : walkX + walkW - 8;
-                ctx.fillStyle = "#d35400";
-                ctx.fillRect(counterX, bayY + bayHeight * 0.38, 6, 20);
-                ctx.fillStyle = "#f5f6fa";
-                ctx.beginPath();
-                ctx.arc(walkX + walkW * 0.55, bayY + bayHeight * 0.44, 3.2, 0, Math.PI * 2);
-                ctx.arc(walkX + walkW * 0.65, bayY + bayHeight * 0.60, 3.2, 0, Math.PI * 2);
-                ctx.fill();
-            }
-
-            if (bay.isBarber) {
-                const poleX = isLeft ? storefrontEdgeX + 2 : storefrontEdgeX - 5;
-                ctx.fillStyle = "#ff4757";
-                ctx.fillRect(poleX, bayY + 12, 3, 8);
-                ctx.fillStyle = "#ffffff";
-                ctx.fillRect(poleX, bayY + 14.5, 3, 2.5);
-                ctx.fillStyle = "#1e90ff";
-                ctx.fillRect(poleX, bayY + 17, 3, 2.5);
-            }
-
-            const awningW = 13;
-            const awningX = isLeft ? storefrontEdgeX : (storefrontEdgeX - awningW);
-            ctx.fillStyle = bay.awningColor;
-            ctx.fillRect(awningX, bayY + 5, awningW, bayHeight - 10);
-
-            if (bay.striped) {
-                ctx.fillStyle = "rgba(255, 255, 255, 0.78)";
-                for (let sy = bayY + 8; sy < bayY + bayHeight - 8; sy += 9) {
-                    ctx.fillRect(awningX, sy, awningW, 3.5);
-                }
-            }
-
-            const pillarX = isLeft ? (walkX + walkW - 4.5) : walkX + 0.5;
-            ctx.fillStyle = palette.wall;
-            ctx.fillRect(pillarX, bayY - 2, 4, 4);
-
-            if (i > 0) {
-                ctx.strokeStyle = "rgba(0, 0, 0, 0.25)";
-                ctx.lineWidth = 1.4;
-                ctx.beginPath();
-                ctx.moveTo(bldgX, bayY);
-                ctx.lineTo(bldgX + bldgW, bayY);
-                ctx.stroke();
-            }
-
-            const acX = roofInsetX + roofInsetW * 0.22 + (i % 2) * 22;
-            const acY = bayY + bayHeight * 0.34;
-            ctx.fillStyle = "rgba(0, 0, 0, 0.25)";
-            ctx.fillRect(acX + 2, acY + 2, 24, 19);
-            ctx.fillStyle = "#95a5a6";
-            ctx.fillRect(acX, acY, 24, 19);
-            ctx.strokeStyle = "#57606f";
-            ctx.lineWidth = 1;
-            ctx.strokeRect(acX, acY, 24, 19);
-            ctx.fillStyle = "#2f3542";
-            ctx.beginPath();
-            ctx.arc(acX + 12, acY + 9.5, 6.2, 0, Math.PI * 2);
-            ctx.fill();
-
-            ctx.fillStyle = '#091533aa';
-            ctx.fillRect(acX, acY, 24, 19);
-
-            const signCenterX = isLeft ? (bldgX + bldgW - 76) : (bldgX + 76);
-            const signCenterY = bayY + bayHeight * 0.5;
-            const signBoxW = 104;
-            const signBoxH = 28;
-
-            const neon = bay.neonColor;
-            const lightX = storefrontEdgeX + (isLeft ? 18 : -18);
-            glow(ctx, lightX, signCenterY, 178, bayHeight, neon, 0.28);
-            glow(ctx, lightX, signCenterY, 46, bayHeight, neon, 0.41);
-            ctx.fillStyle = neon;
-            ctx.fillRect(lightX - 2, bayY + 4, 4, bayHeight - 8);
-            ctx.fillStyle = '#ffffffbe';
-            ctx.fillRect(lightX - 1, bayY + 5, 2, bayHeight - 10);
-            glow(ctx, signCenterX, signCenterY, 106, 51, neon, 0.36);
-            ctx.fillStyle = "#08101e";
-            ctx.beginPath();
-            ctx.roundRect(signCenterX - signBoxW / 2, signCenterY - signBoxH / 2, signBoxW, signBoxH, 4);
-            ctx.fill();
-            ctx.strokeStyle = bay.neonColor;
-            ctx.lineWidth = 1.2;
-            ctx.stroke();
-
-            ctx.fillStyle = bay.neonColor;
-            ctx.font = "bold 10.5px 'Courier New', monospace";
-            ctx.textAlign = "center";
-            ctx.fillText(bay.name, signCenterX, signCenterY - 1.5);
-
-            ctx.fillStyle = "#dfe6e9";
-            ctx.font = "7.5px 'Segoe UI', sans-serif";
-            ctx.fillText(bay.sub, signCenterX, signCenterY + 9.5);
-        }
-
-        // 6. Spanish Terracotta Barrel-Tile Mansard Roof Overhang
-        const mansardW = 20;
-        const mansardX = isLeft ? (storefrontEdgeX - mansardW) : storefrontEdgeX;
-        ctx.fillStyle = palette.tile;
-        ctx.fillRect(mansardX, obj.y - 2, mansardW, obj.h + 4);
-
-        ctx.strokeStyle = "rgba(60, 20, 5, 0.45)";
-        ctx.lineWidth = 1.1;
-        ctx.beginPath();
-        for (let ty = obj.y; ty < obj.y + obj.h; ty += 6) {
-            ctx.moveTo(mansardX, ty);
-            ctx.lineTo(mansardX + mansardW, ty);
-        }
-        ctx.stroke();
-
-        ctx.fillStyle = palette.trim;
-        ctx.fillRect(isLeft ? mansardX - 2.5 : mansardX + mansardW, obj.y - 2, 3, obj.h + 4);
-
-        ctx.fillStyle = '#08153396';
-        ctx.fillRect(mansardX - 3, obj.y - 2, mansardW + 6, obj.h + 4);
-        // 7. Roadside Plaza Monument Sign (curbside planter island)
-        const pylonX = isLeft ? (parkX + parkW - 26) : (parkX + 26);
-        const pylonY = obj.y + obj.h * 0.5;
-        ctx.fillStyle = "rgba(0, 0, 0, 0.4)";
-        ctx.fillRect(pylonX - 22, pylonY - 14, 48, 32);
-        glow(ctx, pylonX, pylonY, 95, 85, bays[0].neonColor, 0.32);
-        ctx.fillStyle = '#768aa6';
-        ctx.fillRect(pylonX - 24, pylonY - 16, 48, 32);
-        ctx.strokeStyle = palette.trim;
-        ctx.lineWidth = 1.6;
-        ctx.strokeRect(pylonX - 24, pylonY - 16, 48, 32);
-
-        ctx.fillStyle = "#1e272e";
-        ctx.fillRect(pylonX - 20, pylonY - 12, 40, 24);
-        ctx.fillStyle = "#feca57";
-        ctx.font = "bold 6.2px sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText(plazaName, pylonX, pylonY - 3.5);
-
-        for (let b = 0; b < Math.min(3, bays.length); b++) {
-            ctx.fillStyle = bays[b].neonColor;
-            ctx.fillRect(pylonX - 16, pylonY + b * 4, 32, 2.5);
-        }
+        paintShops(ctx, obj);
     }
 
     drawGrandstand(ctx, obj) {
@@ -2008,19 +1790,19 @@ class Game {
         ctx.fillStyle = "#0a0a0c";
         ctx.fillRect(obj.x + 4, obj.y + 4, obj.w - 8, obj.h - 8);
 
-        let neonColor = '#ff007f';
-        if (obj.slogan.includes('BOOST')) neonColor = '#ff9f43';
-        if (obj.slogan.includes('LIMIT')) neonColor = '#10ac84';
-        if (obj.slogan.includes('BARATO')) neonColor = '#ffeb3b';
-        if (obj.slogan.includes('STREET') || obj.slogan.includes('HIALEAH') || obj.slogan.includes('MILE')) {
-            neonColor = '#00d2d3';
-        }
-
-        glow(ctx, obj.x + obj.w / 2, obj.y + obj.h / 2, 100, 60, neonColor, 0.25);
-        ctx.fillStyle = neonColor;
-        ctx.font = "bold 9px monospace";
+        const cx = obj.x + obj.w / 2;
+        const cy = obj.y + obj.h / 2;
+        const tint = obj.side === 'left' ? '#ff3565' : '#47daee';
+        glow(ctx, cx, cy, 168, 84, tint, 0.28);
+        ctx.fillStyle = tint;
+        ctx.fillRect(obj.x + 6, obj.y + 6, obj.w - 12, 2);
+        ctx.font = "italic 24px Impact, sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText(obj.slogan, obj.x + obj.w / 2, obj.y + obj.h / 2 + 3);
+        ctx.fillStyle = '#fff6dd';
+        ctx.fillText(obj.slogan, cx, cy + 4, obj.w - 20);
+        ctx.fillStyle = tint;
+        ctx.font = "bold 10px Arial";
+        ctx.fillText('H I A L E A H    •    F L', cx, cy + 19);
     }
 
     drawUtilityPole(ctx, obj) {
@@ -2068,41 +1850,28 @@ class Game {
         }
     }
 
-    drawOverpassPillars(ctx, viewTop, viewBottom) {
-        const roadX = this.roadX;
-        const roadWidth = this.roadWidth;
-        const overpassY = this.overpassY;
-        const overpassHeight = this.overpassHeight;
-
-        // Deep cast shadow on W 49th Street & sidewalks beneath the elevated expressway
-        // Shifted slightly downward to sell height above ground
-        ctx.fillStyle = "rgba(0, 0, 0, 0.58)";
-        ctx.fillRect(0, overpassY + 26, this.canvas.width, overpassHeight + 14);
-
-        // Soft outer shadow penumbra
-        ctx.fillStyle = "rgba(0, 0, 0, 0.24)";
-        ctx.fillRect(0, overpassY + 12, this.canvas.width, overpassHeight + 42);
-
-        // Heavy reinforced concrete bridge piers flanking W 49th Street
-        const pierXList = [roadX - 78, roadX + roadWidth + 46];
-        for (const px of pierXList) {
-            // Pier cap beam
-            ctx.fillStyle = "#636e72";
-            ctx.fillRect(px, overpassY + 18, 32, overpassHeight - 36);
-            ctx.strokeStyle = "#2d3436";
-            ctx.lineWidth = 2;
-            ctx.strokeRect(px, overpassY + 18, 32, overpassHeight - 36);
-
-            // Round concrete support columns along the pier
-            for (let cy = overpassY + 46; cy < overpassY + overpassHeight - 36; cy += 74) {
-                ctx.fillStyle = "#2d3436";
-                ctx.beginPath();
-                ctx.arc(px + 18, cy + 4, 13, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.fillStyle = "#95a5a6";
-                ctx.beginPath();
-                ctx.arc(px + 16, cy, 12, 0, Math.PI * 2);
-                ctx.fill();
+    drawUnderpass(ctx, y) {
+        const h = this.overpassHeight;
+        const shade = ctx.createLinearGradient(0, y - 30, 0, y + h + 40);
+        shade.addColorStop(0, '#01041300');
+        shade.addColorStop(0.14, '#01041399');
+        shade.addColorStop(0.85, '#01041399');
+        shade.addColorStop(1, '#01041300');
+        ctx.fillStyle = shade;
+        ctx.fillRect(0, y - 30, this.canvas.width, h + 70);
+        for (const edge of [this.roadX - 10, this.roadX + this.roadWidth + 10]) {
+            ctx.fillStyle = '#1d2636';
+            ctx.fillRect(edge - 10, y, 20, h);
+            ctx.fillStyle = '#6e7790';
+            ctx.fillRect(edge - 6, y, 12, h);
+            for (let i = 0; i < 5; i++) {
+                const cy = y + 21 + i * (h - 42) / 4;
+                ctx.fillStyle = '#191e28';
+                ctx.fillRect(edge - 8, cy - 16, 16, 32);
+                glow(ctx, edge, cy, 124, 66, '#ff973a', 0.3);
+                glow(ctx, edge, cy, 24, 38, '#ffad45', 0.95);
+                ctx.fillStyle = '#fff2b9';
+                ctx.fillRect(edge - 3, cy - 11, 6, 22);
             }
         }
     }
@@ -2213,18 +1982,19 @@ class Game {
         ctx.restore();
     }
 
-    drawOverpassDeck(ctx, viewTop, viewBottom) {
-        const baseY = this.overpassY;
+    drawOverpassDeck(ctx, y) {
         const overpassHeight = this.overpassHeight;
         const w = this.canvas.width;
 
-        // Subtle 3D elevation parallax because the overpass sits closer to the overhead camera!
-        const viewCenterY = (viewTop + viewBottom) * 0.5;
-        const bridgeCenterY = baseY + overpassHeight * 0.5;
-        const parallaxY = clamp((bridgeCenterY - viewCenterY) * 0.08, -26, 26);
-        const y = baseY + parallaxY;
-
+        // Cut away the deck above the four playable lanes, including its vehicles
+        // and signs. All street traffic remains visible at its real collision position.
+        const left = this.roadX - 20;
+        const right = this.roadX + this.roadWidth + 20;
         ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, y - 130, left, overpassHeight + 260);
+        ctx.rect(right, y - 130, w - right, overpassHeight + 260);
+        ctx.clip();
 
         // 1. Concrete bridge edge fascia & elevated highway asphalt deck
         ctx.fillStyle = this.asphalt;
@@ -2330,7 +2100,7 @@ class Game {
         }
 
         // 5. Elevated Green Florida Highway Overhead Sign Gantry ("SR 826 PALMETTO EXPY")
-        const gantryX = this.canvas.width * 0.5;
+        const gantryX = right + 80;
         ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
         ctx.fillRect(gantryX - 18, y + 10, 42, overpassHeight - 20);
         ctx.fillStyle = "#b2bec3";
@@ -2366,6 +2136,20 @@ class Game {
             ctx.restore();
         }
 
+        ctx.restore();
+
+        // Faint continuous edges connect the two halves of the elevated expressway.
+        ctx.save();
+        const girder = ctx.createLinearGradient(left, 0, right, 0);
+        girder.addColorStop(0, '#bbd1df99');
+        girder.addColorStop(0.16, '#bbd1df19');
+        girder.addColorStop(0.84, '#bbd1df19');
+        girder.addColorStop(1, '#bbd1df99');
+        ctx.fillStyle = girder;
+        for (const beamY of [y, y + overpassHeight - 18]) {
+            ctx.fillRect(left, beamY, right - left, 18);
+            ctx.fillRect(left, beamY + 3, right - left, 2);
+        }
         ctx.restore();
     }
 
@@ -2498,7 +2282,7 @@ class Game {
         if (st < 0.58) {
             const alpha = st < 0.35 ? 1 : (1 - (st - 0.35) / 0.23);
             const pop = Math.min(1.05, 0.5 + st * 5.2);
-            const label = ob.reason === "LOST" ? "NO WAY BRO!!" : (driver.bounceWord || "BRUH!!");
+            const label = driver.bounceWord || "BRUH!!";
             ctx.save();
             ctx.translate(ob.impactX - 95, ob.impactY - 72);
             ctx.rotate(-0.14);
@@ -2744,8 +2528,8 @@ class Game {
             ctx.restore();
         }
 
-        // Subtle bottom restart/switch hint before the full centered Game Over banner appears
-        if (!ds.bannerShown && ds.t > 0.7) {
+        // Allow an immediate rematch during the crash reaction.
+        if (ds.t > 0.7) {
             ctx.save();
             ctx.font = "bold 18px monospace";
             ctx.textAlign = "center";
@@ -2764,9 +2548,28 @@ class Game {
     draw() {
         if (this.gameState === 'MENU') {
             drawMenu(this.ctx, this.selectedCarIndex);
+            this.prepareGrid();
             return;
         }
 
+        if (!this.victoryFrame) this.drawRace();
+        if (this.winner) {
+            // Preserve the finish scene without re-rendering the street under the dance.
+            if (!this.victoryFrame) {
+                this.victoryFrame = document.createElement('canvas');
+                this.victoryFrame.width = this.canvas.width;
+                this.victoryFrame.height = this.canvas.height;
+                this.victoryFrame.getContext('2d').drawImage(this.canvas, 0, 0);
+            } else {
+                this.ctx.drawImage(this.victoryFrame, 0, 0);
+            }
+            const playerWon = this.winner === this.playerDriver;
+            const other = playerWon ? this.aiDriver : this.playerDriver;
+            drawVictory(this.ctx, this.winner, other, this.victoryTime, playerWon, this.car1.explosionReason);
+        }
+    }
+
+    drawRace() {
         // 1. Moonlit grass
         this.ctx.fillStyle = "#0a2025";
         this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
@@ -2774,8 +2577,8 @@ class Game {
         // High-speed camera shake, NOS lead offset, player splat jolt & gentle rival bounce tap!
         const splatShake = (this.driverSplat && this.driverSplat.impactShake) ? this.driverSplat.impactShake : 0;
         const bounceTap = (this.opponentBounce && this.opponentBounce.impactTap) ? this.opponentBounce.impactTap : 0;
-        const speedShake = (this.car1 && this.car1.isBoosting) ? 2.8 : (this.speedBlurAmount * 1.2);
-        const shakeAmp = Math.max(speedShake, splatShake, bounceTap);
+        const speedShake = this.car1.isBoosting && !this.car1.blocked ? 2.8 : this.speedBlurAmount * 1.2;
+        const shakeAmp = Math.max(this.raceFinished ? 0 : speedShake, splatShake, bounceTap);
         const shakeX = shakeAmp > 0.1 ? (Math.random() - 0.5) * shakeAmp * 2 : 0;
         const shakeY = shakeAmp > 0.1 ? (Math.random() - 0.5) * shakeAmp * 2 : 0;
 
@@ -2908,10 +2711,11 @@ class Game {
             }
         }
 
-        // 8. Draw Highway Overpass pillars & shadow UNDER the cars
-        if (this.overpassY + this.overpassHeight + 120 > viewTop && this.overpassY - 120 < viewBottom) {
-            this.drawOverpassPillars(this.ctx, viewTop, viewBottom);
-        }
+        // Keep the lower lighting and upper deck in sync through the parallax shift.
+        const offset = this.overpassY + this.overpassHeight / 2 - (viewTop + viewBottom) / 2;
+        const deckY = this.overpassY + clamp(offset * 0.08, -26, 26);
+        const bridgeVisible = deckY + this.overpassHeight + 130 > viewTop && deckY - 130 < viewBottom;
+        if (bridgeVisible) this.drawUnderpass(this.ctx, deckY);
 
         // 9. Draw side landscape objects
         for (const obj of this.envObjects) {
@@ -2928,7 +2732,7 @@ class Game {
                     this.drawPalmTree(this.ctx, obj);
                 }
             } else if (obj.layer) {
-                obj.layer = null; // Release cached storefronts as they leave the viewport.
+                obj.layer = null; // Release cached storefronts and palms as they leave the viewport.
             }
         }
 
@@ -2943,6 +2747,16 @@ class Game {
         for (const tc of this.trafficCars) {
             if (tc.exploded) continue;
             if (tc.y + tc.h + 150 > viewTop && tc.y - 150 < viewBottom) {
+                // Taillight spill builds before the car enters the bridge shadow.
+                const rear = tc.y + tc.h;
+                const distance = Math.max(deckY - rear, tc.y - deckY - this.overpassHeight);
+                const spill = tc.isBraking ? 1 : clamp(1 - distance / 100, 0, 1);
+                if (spill > 0) {
+                    for (const x of [tc.x + 8, tc.x + tc.w - 8]) {
+                        glow(this.ctx, x, rear + 2, 26, 44, '#ff103a', spill * 0.86);
+                        reflect(this.ctx, x, rear - 14, 37, 97, 'red', spill * 0.84);
+                    }
+                }
                 Car.drawCivilianCar(this.ctx, {
                     x: tc.x,
                     y: tc.y,
@@ -2993,41 +2807,34 @@ class Game {
                 const ghost = this.carTrailHistory[t];
                 this.ctx.save();
                 this.ctx.globalAlpha = (1 - t / this.carTrailHistory.length) * 0.25;
-                Car.drawDetailedCar(this.ctx, {
-                    x: ghost.x,
-                    y: ghost.y,
-                    width: this.car1.width,
-                    height: this.car1.height,
-                    color: this.car1.color,
-                    wheelPhase: this.car1.wheelPhase,
-                    speed: this.car1.getSpeed(),
-                    isAccelerating: true,
-                    isBoosting: false,
-                    steerAngle: ghost.steerAngle,
-                    wheelieAmount: ghost.wheelieAmount,
-                    lightsOn: false
-                });
+                this.car1.drawAfterimage(this.ctx, ghost);
                 this.ctx.restore();
             }
         }
 
         // 15. Draw Race Cars & World Explosion Particles
-        this.car1.draw(this.ctx);
-        this.car2.draw(this.ctx);
-        this.worldParticles.draw(this.ctx);
+        this.car1.draw(this.ctx, viewTop, viewBottom);
+        // Allow headlight throw ahead and the full exhaust trail behind the rival.
+        if (this.car2.y < viewBottom + 260 && this.car2.y > viewTop - 420) {
+            this.car2.draw(this.ctx, viewTop, viewBottom);
+        }
+        this.worldParticles.draw(this.ctx, viewTop, viewBottom);
 
         // 16. Draw Highway Overpass Deck & Perspective-Enlarged Overhead Cars OVER the racers
-        if (this.overpassY + this.overpassHeight + 120 > viewTop && this.overpassY - 120 < viewBottom) {
-            this.drawOverpassDeck(this.ctx, viewTop, viewBottom);
-        }
+        if (bridgeVisible) this.drawOverpassDeck(this.ctx, deckY);
 
         this.ctx.restore();
 
         this.ctx.fillStyle = this.vignette;
         this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
 
+        if (this.winner) return;
+
         // 17. Draw High-Speed Motion Blur Streaks & Warp Tunnel Overlay
-        this.drawSpeedBlurOverlay(this.ctx);
+        if (!this.raceFinished) {
+            this.drawSpeedBlurOverlay(this.ctx);
+            this.car1.drawHeatWarning(this.ctx, this.car1.y + this.car1.height - cameraY + shakeY);
+        }
 
         // 18. Distance Indicator (UI Overlay)
         const distPixels = this.car1.y - this.finishLineY;
@@ -3042,7 +2849,7 @@ class Game {
         this.ctx.textAlign = "left";
         this.ctx.fillText(`${distMeters} m  TO GO`, 48, this.canvas.height - 41);
 
-        // 19. Fast Non-Distracting Rival Meng Camera-Bounce & Player Driver Camera-Splat!
+        // Crash reactions
         if (this.opponentBounce && this.opponentBounce.active) {
             this.drawOpponentBounce(this.ctx);
         }
@@ -3052,11 +2859,17 @@ class Game {
     }
 
     loop(timestamp) {
-        const dt = (timestamp - this.lastTime) / 1000;
+        // Drag, steering and contacts are tuned for 60 Hz. Bound catch-up after
+        // a Chrome stall or background tab so cars never jump through each other.
+        const step = PHYSICS_STEP;
+        const elapsed = this.lastTime === null ? step : (timestamp - this.lastTime) / 1000;
         this.lastTime = timestamp;
-
-        if (dt < 0.2) {
-            this.update(dt);
+        this.accumulator += Math.min(elapsed, 4 * step);
+        // Tolerate sub-millisecond rounding of animation frame timestamps.
+        const ticks = Math.floor((this.accumulator + 0.0001) / step);
+        if (ticks > 0) {
+            this.accumulator -= ticks * step;
+            for (let i = 0; i < ticks; i++) this.update(step);
             this.draw();
         }
 

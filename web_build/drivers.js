@@ -610,7 +610,11 @@ export function drawDriverPortrait(ctx, driver, cx, cy, scale = 1, time = 0, isS
     ctx.arc(0, 0, ringR, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Neck
+    drawSmugHead(ctx, driver, time, isSelected);
+    ctx.restore();
+}
+
+function drawSmugHead(ctx, driver, time, isSelected) {
     ctx.fillStyle = driver.skin;
     ctx.fillRect(-14, 24, 28, 18);
 
@@ -713,7 +717,6 @@ export function drawDriverPortrait(ctx, driver, cx, cy, scale = 1, time = 0, isS
     }
 
     ctx.restore(); // End head group
-    ctx.restore(); // End portrait
 }
 
 export function drawFlyingAccessory(ctx, prop, canvasW, canvasH) {
@@ -1229,5 +1232,136 @@ export function drawDriverSplatOnGlass(ctx, driver, opts) {
         drawStar(ctx, sx, sy, starSize, starSize * 0.45, t * 6 + s);
     }
 
+    ctx.restore();
+}
+
+// Rounded sleeves, limbs and fingers share an ink outline.
+function limb(ctx, x, y, ex, ey, width, color) {
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(ex, ey);
+    ctx.strokeStyle = '#070b16';
+    ctx.lineWidth = width + 5;
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke();
+}
+
+function dance(ctx, driver, time) {
+    // One full weight transfer every two beats. Plant one sneaker while the other kicks.
+    const phase = time * Math.PI * 2;
+    const sway = Math.sin(phase);
+    const hipX = sway * 23;
+    const hipY = -83 - Math.cos(phase * 2) * 6;
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const side of [-1, 1]) {
+        const kick = Math.max(0, -side * sway) ** 2;
+        const ankleX = side * (42 + 31 * kick);
+        const ankleY = -9 - kick * 24;
+        const kneeX = side * (48 + kick * 14) + hipX * 0.65;
+        const kneeY = (hipY + ankleY) / 2 - kick * 26;
+        limb(ctx, hipX + side * 19, hipY - 8, kneeX, kneeY, 30, '#354769');
+        limb(ctx, kneeX, kneeY, ankleX, ankleY, 25, '#283b59');
+        ctx.save();
+        ctx.translate(ankleX, ankleY);
+        ctx.rotate(-side * kick * 0.42);
+        limb(ctx, 0, 0, side * 18, 0, 17, '#f5fcff');
+        limb(ctx, -side * 4, 6, side * 23, 6, 4, driver.suitColor);
+        ctx.restore();
+    }
+
+    ctx.translate(hipX, hipY);
+    ctx.rotate(-sway * 0.19);
+    ctx.translate(0, -82);
+    for (const side of [-1, 1]) {
+        // Alternate between a flex and a double pump pointing at the sky.
+        const pump = Math.max(0, side * sway);
+        const elbowX = side * (83 + 9 * pump);
+        const elbowY = 36 - 62 * pump;
+        const wristX = elbowX + side * (38 * pump - 17);
+        const wristY = elbowY - 40;
+        limb(ctx, side * 40, 16, elbowX, elbowY, 23, driver.skin);
+        if (driver.outfitStyle !== 'bro_tank') {
+            limb(ctx, side * 42, 16, side * 60, 24 - 25 * pump, 26, driver.suitColor);
+        }
+        limb(ctx, elbowX, elbowY, wristX, wristY, 19, driver.skin);
+        ctx.save();
+        ctx.translate(wristX, wristY);
+        ctx.rotate(side * (pump * 0.9 - 0.42));
+        limb(ctx, -side * 5, 11, side * 6, 11, 6, '#ffcc35');
+        if (pump > 0.35) limb(ctx, -side * 5, -3, -side * 6, -24, 8, driver.skin);
+        limb(ctx, -5, -2, 5, -2, 18, driver.skin);
+        limb(ctx, -side * 9, 2, -side * 6, -3, 7, driver.skin);
+        ctx.restore();
+    }
+    drawDoucheyTorso(ctx, driver, 102, 87);
+    ctx.translate(0, -32 + Math.sin(phase * 2) * 4);
+    ctx.rotate(Math.sin(phase - 0.58) * 0.31);
+    ctx.scale(1.1, 1.1);
+    drawSmugHead(ctx, driver, time, true);
+    ctx.restore();
+}
+
+export function drawVictory(ctx, driver, rival, time, playerWon, crashReason) {
+    const headline = playerWon ? 'YOU WIN!' : `${driver.firstName} WINS!`;
+    const subtitle = crashReason === 'CRASH' ? 'YOU WRECKED IN TRAFFIC!' :
+        crashReason === 'OVERHEAT' ? 'YOUR ENGINE OVERHEATED!' :
+        `${driver.firstName} SMOKED ${rival.firstName}!`;
+    const { width, height } = ctx.canvas;
+    ctx.save();
+    ctx.translate(width / 2, 0);
+    ctx.fillStyle = '#020616cf';
+    ctx.fillRect(-width / 2, 0, width, height);
+    const spot = ctx.createRadialGradient(0, 365, 12, 0, 365, 335);
+    spot.addColorStop(0, driver.suitColor + 'c0');
+    spot.addColorStop(1, driver.suitColor + '00');
+    ctx.fillStyle = spot;
+    ctx.fillRect(-340, 25, 680, 680);
+    const colors = ['#fb3469', '#ffd039', '#f8ffff', '#64dfff', driver.suitColor];
+    for (let i = 0; i < 96; i++) {
+        const x = (i * 307 % width) - width / 2 + Math.sin(time * 3 + i) * 30;
+        const y = ((i * 137 + time * (99 + i % 7 * 21)) % (height + 24)) - 12;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(i + time * 4);
+        ctx.fillStyle = colors[i % colors.length];
+        ctx.fillRect(-5, -2, 10, 5 * Math.cos(time * 7 + i));
+        ctx.restore();
+    }
+
+    ctx.textAlign = 'center';
+    ctx.font = 'italic 90px Impact, "Arial Black", sans-serif';
+    ctx.fillStyle = '#fa195b';
+    ctx.fillText(headline, 3, 105, 620);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(headline, 0, 100, 620);
+    ctx.font = 'italic 900 21px Arial, sans-serif';
+    ctx.fillStyle = '#ffe779';
+    ctx.fillText(subtitle, 0, 138);
+
+    ctx.save();
+    ctx.translate(0, 538);
+    ctx.fillStyle = '#000a';
+    ctx.beginPath();
+    ctx.ellipse(0, 4, 133, 12, 0, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.scale(1.24, 1.24);
+    dance(ctx, driver, time);
+    ctx.restore();
+
+    for (let i = 0; i < 28; i++) {
+        ctx.fillStyle = i % 2 ? '#f1fcff' : '#0c1324';
+        ctx.fillRect(-196 + i * 14, 556, 14, 14);
+        ctx.fillRect(182 - i * 14, 570, 14, 14);
+    }
+    ctx.fillStyle = '#060e21';
+    ctx.fillRect(-245, 605, 490, 56);
+    ctx.font = 'bold 18px Arial, sans-serif';
+    ctx.fillStyle = '#56e8ff';
+    ctx.fillText('ENTER   REMATCH', -113, 640);
+    ctx.fillStyle = '#fff';
+    ctx.fillText('M   SWITCH MENG', 111, 640);
     ctx.restore();
 }

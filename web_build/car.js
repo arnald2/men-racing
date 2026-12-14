@@ -1,8 +1,13 @@
 // --- car.js ---
-import { carLight, glow, headlights, reflect } from './lighting.js?v=8';
-import { FRICTION, DRAG, randRange, clamp } from './utils.js?v=7';
-import { ParticleSystem } from './particles.js?v=8';
+import { carLight, glow, headlights, reflect } from './lighting.js?v=10';
+import { nextSpeed, nextLateralSpeed } from './motion.js?v=11';
+import { randRange, clamp } from './utils.js?v=7';
+import { ParticleSystem } from './particles.js?v=10';
 import { Input } from './input.js?v=8';
+
+const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+const HEAT_VISIBLE = 45;
+const HEAT_CRITICAL = 75;
 
 // Helper to manipulate hex colors for realistic metallic paint gradients
 function adjustColor(hex, amount) {
@@ -35,8 +40,8 @@ function roundedRectPath(ctx, x, y, w, h, r) {
 export class Car {
     constructor(game, x, y, isAI = false, color = "#0088ff") {
         this.game = game;
-        this.x = x;
-        this.y = y;
+        this.x = this.prevX = x;
+        this.y = this.prevY = y;
         this.width = 44;
         this.height = 82;
         this.color = color;
@@ -68,6 +73,7 @@ export class Car {
         this.coolingRate = 14.0;
 
         // State
+        this.blocked = false;
         this.hasFinished = false;
         this.hasExploded = false;
         this.isAccelerating = false;
@@ -184,51 +190,14 @@ export class Car {
             return;
         }
 
-        // Longitudinal Acceleration & Braking
-        let accel = 0;
-        if (isAccelerating && !isBraking) {
-            accel = this.baseAcceleration;
-        }
-        if (isBoosting) {
-            accel += this.rocketBoostPower;
-        }
+        const speed = nextSpeed(this, this.getSpeed(), dt, isAccelerating, isBraking, isBoosting);
+        this.velocity.y = -speed;
+        if (isBraking && speed > 120 && Math.random() < 0.45) this.emitTireSmoke(false);
+        this.velocity.x = nextLateralSpeed(this, this.velocity.x, speed, steerInput, dt);
 
-        // Apply Forward Thrust
-        this.velocity.y -= accel * dt;
-
-        // Apply Active Braking (Down Arrow / S)
-        if (isBraking && this.velocity.y < 0) {
-            this.velocity.y = Math.min(0, this.velocity.y + this.brakeDeceleration * dt);
-            if (Math.abs(this.velocity.y) > 120 && Math.random() < 0.45) {
-                this.emitTireSmoke(false);
-            }
-        }
-
-        // Apply Friction & Aero Drag (smoother coasting when off throttle)
-        const dragFactor = (!isAccelerating && !isBoosting && !isBraking) ? 0.986 : (FRICTION * DRAG);
-        this.velocity.y *= dragFactor;
-
-        // Limit Longitudinal Speed (higher top speed ceiling while NOS is firing!)
-        const currentMaxSpeed = isBoosting ? this.boostMaxSpeed : this.maxSpeed;
-        const speed = Math.abs(this.velocity.y);
-        if (speed > currentMaxSpeed) {
-            // Smoothly bleed excess speed back toward maxSpeed after boost ends
-            const bleedRate = isBoosting ? 1.0 : Math.min(1, dt * 4.5);
-            const targetVy = -currentMaxSpeed;
-            this.velocity.y += (targetVy - this.velocity.y) * bleedRate;
-        }
-
-        // Lateral Steering / Weaving (Left & Right Arrow)
-        const steerAuthority = clamp(speed / 90.0, 0.25, 1.0);
-        if (steerInput !== 0) {
-            this.velocity.x += steerInput * this.steerPower * steerAuthority * dt;
-            this.velocity.x = clamp(this.velocity.x, -this.maxSteerSpeed, this.maxSteerSpeed);
-        } else {
-            this.velocity.x *= 0.82;
-            if (Math.abs(this.velocity.x) < 2) this.velocity.x = 0;
-        }
-
-        // Move Car
+        // Record the approach to the other racer before moving.
+        this.prevX = this.x;
+        this.prevY = this.y;
         this.x += this.velocity.x * dt;
         this.y += this.velocity.y * dt; // Moving UP means decreasing Y
 
@@ -376,14 +345,37 @@ export class Car {
         }
     }
 
-    draw(ctx) {
-        this.particles.draw(ctx);
+    drawAfterimage(ctx, pose) {
+        // A single unlit silhouette per car, pitched and steered at each recorded pose.
+        if (!this.afterimage) {
+            const layer = document.createElement('canvas');
+            layer.width = this.width + 24;
+            layer.height = this.height + 24;
+            Car.drawDetailedCar(layer.getContext('2d'), {
+                x: 12, y: 12, width: this.width, height: this.height,
+                color: this.color, speed: 500, isAccelerating: true, lightsOn: false
+            });
+            this.afterimage = layer;
+        }
+        const lift = pose.wheelieAmount;
+        ctx.translate(pose.x + this.width / 2, pose.y + this.height / 2);
+        ctx.rotate(pose.steerAngle * 0.12);
+        ctx.scale(1 + lift * 0.08, 1 - lift * 0.06);
+        ctx.drawImage(this.afterimage, -this.afterimage.width / 2, -this.afterimage.height / 2 - lift * 12);
+    }
+
+    draw(ctx, viewTop, viewBottom) {
+        this.particles.draw(ctx, viewTop, viewBottom);
 
         if (this.hasExploded) return;
 
+        // Tremor is local to the hot car. Keep steering, contact and the camera stable.
+        const heat = clamp((this.temperature - this.dangerTemperature) /
+            (this.maxTemperature - this.dangerTemperature), 0, 1);
+        const shake = reducedMotion?.matches ? 0 : Math.sqrt(heat) * (this.isBoosting ? 3.6 : 1.8);
         Car.drawDetailedCar(ctx, {
-            x: this.x,
-            y: this.y,
+            x: this.x + shake * Math.sin(this.visualTime * 71),
+            y: this.y + shake * 0.55 * Math.sin(this.visualTime * 53),
             width: this.width,
             height: this.height,
             color: this.color,
@@ -396,7 +388,7 @@ export class Car {
             dangerTemperature: this.dangerTemperature,
             visualTime: this.visualTime,
             steerAngle: this.steerAngle,
-            wheelieAmount: this.wheelieAmount,
+            wheelieAmount: this.blocked ? 0 : this.wheelieAmount,
             light: carLight(this, this.game.streetlights),
             lightsOn: true
         });
@@ -410,6 +402,58 @@ export class Car {
             ctx.fillText("NO NOS!", this.x + this.width / 2, this.y - 12);
             ctx.restore();
         }
+    }
+
+    drawHeatWarning(ctx, rearY) {
+        if (this.hasExploded || this.hasFinished || this.temperature < HEAT_VISIBLE) return;
+
+        const fraction = this.temperature / this.maxTemperature;
+        const critical = this.temperature >= HEAT_CRITICAL;
+        const hot = this.temperature >= this.dangerTemperature;
+        const accent = critical ? '#ff3651' : hot ? '#ff852e' : '#ffcd44';
+        const release = critical && this.isBoosting;
+        const label = release ? 'RELEASE SHIFT' : `HEAT  ${Math.floor(fraction * 100)}%`;
+        // Stay behind the car, clear of the traffic ahead, even at full camera lead.
+        const x = Math.round(this.x + this.width / 2);
+        const y = Math.min(ctx.canvas.height - 28, Math.round(rearY + 37));
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.beginPath();
+        ctx.moveTo(-79, 18);
+        ctx.lineTo(-71, -18);
+        ctx.lineTo(79, -18);
+        ctx.lineTo(71, 18);
+        ctx.closePath();
+        ctx.fillStyle = release ? '#980e28' : '#080d1b';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = accent;
+        ctx.stroke();
+
+        // Thermometer and segmented gauge stay legible while the chassis shakes.
+        ctx.fillStyle = ctx.strokeStyle = release ? '#fff' : accent;
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-57, -11);
+        ctx.lineTo(-57, 0);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(-57, 1, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.textAlign = 'center';
+        ctx.font = 'italic 900 16px Arial, sans-serif';
+        ctx.fillStyle = '#fff';
+        ctx.fillText(label, 9, 2, 111);
+        ctx.transform(1, 0, -0.22, 1, 0, 0);
+        for (let i = 0; i < 10; i++) {
+            const offset = -64 + i * 13;
+            ctx.fillStyle = '#ffffff36';
+            ctx.fillRect(offset, 8, 11, 4);
+            ctx.fillStyle = release ? '#fff' : accent;
+            ctx.fillRect(offset, 8, 11 * clamp(fraction * 10 - i, 0, 1), 4);
+        }
+        ctx.restore();
     }
 
     static drawDetailedCar(ctx, opts) {
@@ -463,7 +507,7 @@ export class Car {
         // =========================================================================
         if (lightsOn) {
             ctx.save();
-            ctx.globalCompositeOperation = 'screen';
+            ctx.globalCompositeOperation = 'lighter';
 
             headlights(ctx, W / 2, 5 - noseLift, wheelieAmount, isTraffic);
             const intensity = isBraking ? 1 : (isBrakingOrIdle ? 0.74 : 0.42);
@@ -710,7 +754,7 @@ export class Car {
                 const flameLen = 28 * flicker;
 
                 ctx.save();
-                ctx.globalCompositeOperation = 'screen';
+                ctx.globalCompositeOperation = 'lighter';
 
                 const outerFlame = ctx.createLinearGradient(nx, H + 1, nx, H + 1 + flameLen);
                 outerFlame.addColorStop(0.0, 'rgba(255, 255, 255, 0.98)');
@@ -1085,12 +1129,20 @@ export class Car {
         // =========================================================================
         // 11. OVERHEAT THERMAL DANGER SHIMMER
         // =========================================================================
-        if (dangerRatio > 0) {
-            const pulseAlpha = (0.35 + 0.35 * Math.sin(visualTime * 22)) * dangerRatio;
-            ctx.strokeStyle = `rgba(255, 50, 20, ${pulseAlpha})`;
-            ctx.lineWidth = 2.5;
-            roundedRectPath(ctx, -2, -1, W + 4, H + 2, 8);
-            ctx.stroke();
+        if (temperature >= HEAT_VISIBLE) {
+            const intensity = (0.28 + heatRatio * 0.72) *
+                (reducedMotion?.matches ? 1 : 0.9 + Math.sin(visualTime * 12) * 0.1);
+            const tint = temperature >= HEAT_CRITICAL ? '#ff1425' : '#ff690c';
+            glow(ctx, W / 2, 14, 50, 40, tint, intensity);
+            for (const x of [2, W - 2]) {
+                glow(ctx, x, 23, 22, 51, tint, intensity * 0.8);
+            }
+            if (dangerRatio > 0) {
+                ctx.strokeStyle = `rgba(255, 60, 18, ${intensity})`;
+                ctx.lineWidth = 2.5;
+                roundedRectPath(ctx, -2, -1, W + 4, H + 2, 8);
+                ctx.stroke();
+            }
         }
 
         ctx.restore(); // End wheelie pitch transform
@@ -1129,7 +1181,7 @@ export class Car {
         // 1. Soft Warm Halogen Headlight Beams & Basic Taillight Glow
         if (lightsOn) {
             ctx.save();
-            ctx.globalCompositeOperation = 'screen';
+            ctx.globalCompositeOperation = 'lighter';
 
             headlights(ctx, W / 2, 4, 0, true);
 

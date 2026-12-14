@@ -1,172 +1,188 @@
-// --- ai.js ---
+import { clamp } from './utils.js?v=7';
+import { PHYSICS_STEP as STEP, nextSpeed, nextLateralSpeed } from './motion.js?v=11';
+
+const DECISION_TICKS = 5;
+const REACTION = STEP * DECISION_TICKS;
+const SPRINT_DISTANCE = 1200;
+const HORIZON = DECISION_TICKS * 16; // Look ahead 1.33 seconds at 60 physics ticks per second.
+const WITH_BOOST = ['boost', 'drive', 'brake'];
+const WITHOUT_BOOST = ['drive', 'brake'];
+
+// Aim for a gap and unwind the steering as we reach it.
+function steerTo(car, x, vx, target) {
+    const desired = clamp((target - x) * 6, -car.maxSteerSpeed, car.maxSteerSpeed);
+    if (Math.abs(desired) === car.maxSteerSpeed) return Math.sign(desired);
+    if (Math.abs(desired) < 16 && Math.abs(vx) < 40) return 0;
+    return clamp((desired - vx) / (car.steerPower * REACTION), -1, 1);
+}
+
 export class AIController {
     constructor(car) {
         this.car = car;
-        this.aggression = 0.65 + Math.random() * 0.25; // 0.65 to 0.90
-        this.reactionTime = 0.08;
         this.timer = 0;
-
-        this.shouldAccelerate = true;
-        this.shouldBrake = false;
-        this.shouldBoost = false;
-        this.steerDir = 0;
-        this.inBoostBurst = false;
+        this.blockedTime = 0;
+        this.targetX = car.x;
+        this.burstSpeed = 570 + Math.random() * 120;
+        this.speeds = new Float64Array(HORIZON);
+        this.positions = new Float64Array(HORIZON);
     }
 
     update(dt) {
-        if (this.car.hasFinished || this.car.hasExploded) return;
-
+        const car = this.car;
+        if (car.hasFinished || car.hasExploded) return;
+        this.blockedTime = car.blocked ? this.blockedTime + dt : 0;
+        if (car.blocked) car.aiBoost = false;
         this.timer += dt;
-        if (this.timer >= this.reactionTime) {
-            this.timer = 0;
+        if (this.timer >= REACTION) {
+            this.timer -= REACTION;
             this.makeDecision();
         }
+    }
 
-        this.car.aiAccelerate = this.shouldAccelerate;
-        this.car.aiBrake = this.shouldBrake;
-        this.car.aiBoost = this.shouldBoost;
-        this.car.aiSteer = this.steerDir;
+    wantsBoost(player) {
+        const car = this.car;
+        if (car.rocketFuel <= 0 || car.temperature >= 90 || car.blocked) return false;
+        const remaining = car.y - car.game.finishLineY;
+        if (remaining < SPRINT_DISTANCE) return true;
+
+        // Short bursts preserve speed and leave fuel and cooling time for the finish.
+        const pace = 4 + 96 * remaining / (car.game.startY - car.game.finishLineY);
+        const chasing = !player.hasExploded && player.y < car.y;
+        const budget = car.rocketFuel - pace + (chasing ? 3 : 0);
+        return car.isBoosting
+            ? car.getSpeed() < this.burstSpeed && budget > -9 && car.temperature < 78
+            : car.getSpeed() < 395 && budget >= -0.5 && car.temperature < 54;
+    }
+
+    tryPass(player) {
+        const car = this.car;
+        const game = car.game;
+        // A successful block costs time. Don't burn NOS or force a pass through traffic.
+        if (this.blockedTime < 0.3) return;
+        const left = player.x - car.width - 8;
+        const right = player.x + player.width + 8;
+        const open = x => x >= game.roadX + 6 && x + car.width <= game.roadX + game.roadWidth - 6 &&
+            !game.trafficCars.some(t => !t.exploded && t.y < car.y + car.height && t.y + t.h > car.y - 240 &&
+                t.x < x + car.width + 5 && t.x + t.w > x - 5);
+        const leftOpen = open(left);
+        const rightOpen = open(right);
+        if (leftOpen || rightOpen) {
+            this.targetX = leftOpen && (!rightOpen || car.x < player.x) ? left : right;
+            car.aiSteer = Math.sign(this.targetX - car.x);
+        }
+    }
+
+    nearbyTraffic() {
+        const car = this.car;
+        const game = car.game;
+        // Half extents include both vehicles' collision boxes plus a clearance
+        // margin. Track each row of cross traffic at its own crossing point.
+        const hazards = [];
+        for (const t of game.trafficCars) {
+            if (t.exploded || t.y + t.h < car.y - 760 || t.y > car.y + car.height + 40) continue;
+            hazards.push({ x: t.x + t.w / 2, y: t.y + t.h / 2, vx: 0,
+                vy: t.isBraking ? 0 : -t.speed, halfX: 34, halfY: 74 });
+        }
+        for (const s of game.sideStreets) {
+            if (s.y + s.h < car.y - 760 || s.y > car.y + car.height) continue;
+            for (const t of s.crossCars) {
+                if (!t.exploded) hazards.push({ x: t.x, y: t.y, vx: t.dir * t.speed, vy: 0, halfX: 49, halfY: 55 });
+            }
+        }
+        return hazards;
     }
 
     makeDecision() {
-        const game = this.car.game;
-        const fuel = this.car.rocketFuel;
-        const temp = this.car.temperature;
-        const myX = this.car.x;
-        const myY = this.car.y;
-        const myW = this.car.width;
-        const mySpeed = Math.max(120, this.car.getSpeed());
+        const car = this.car;
+        const game = car.game;
+        const player = game.car1;
+        car.aiBrake = false;
+        car.aiAccelerate = true;
+        car.aiBoost = false;
+        car.aiSteer = 0;
 
-        this.shouldAccelerate = true;
-        this.shouldBrake = false;
-        this.steerDir = 0;
-
-        // =========================================================================
-        // 1. TRAFFIC & CROSS-STREET HAZARD AVOIDANCE (WEAVING & BRAKING)
-        // =========================================================================
-        if (game) {
-            const roadLeft = game.roadX + 12;
-            const roadRight = game.roadX + game.roadWidth - myW - 12;
-            const roadCenter = game.roadX + game.roadWidth / 2;
-
-            // Check forward traffic cars in our path (within 420px ahead)
-            let closestTraffic = null;
-            let minTrafficDist = 420;
-
-            if (game.trafficCars) {
-                for (const tc of game.trafficCars) {
-                    if (tc.exploded) continue;
-                    const dy = myY - (tc.y + tc.h); // distance ahead
-                    if (dy > -40 && dy < minTrafficDist) {
-                        const horizOverlap = Math.abs((myX + myW / 2) - (tc.x + tc.w / 2));
-                        if (horizOverlap < (myW + tc.w) * 0.65) {
-                            minTrafficDist = dy;
-                            closestTraffic = tc;
-                        }
-                    }
-                }
-            }
-
-            if (closestTraffic) {
-                // Weave left or right around the slower traffic car
-                const trafficCenter = closestTraffic.x + closestTraffic.w / 2;
-                const spaceLeft = (closestTraffic.x) - roadLeft;
-                const spaceRight = (game.roadX + game.roadWidth - 12) - (closestTraffic.x + closestTraffic.w);
-
-                if (myX + myW / 2 < trafficCenter && spaceLeft > myW + 8) {
-                    this.steerDir = -1;
-                } else if (spaceRight > myW + 8) {
-                    this.steerDir = 1;
-                } else {
-                    this.steerDir = -1;
-                }
-
-                // If extremely close directly behind traffic, tap brakes
-                if (minTrafficDist < 75) {
-                    this.shouldAccelerate = false;
-                    this.shouldBrake = true;
-                    this.inBoostBurst = false;
-                }
-            } else {
-                // Gently recenter into right lane if near road edges
-                const preferredX = roadCenter + 35;
-                if (myX < roadLeft + 10) this.steerDir = 1;
-                else if (myX > roadRight - 10) this.steerDir = -1;
-                else if (Math.abs(myX - preferredX) > 45 && Math.random() < 0.35) {
-                    this.steerDir = myX < preferredX ? 0.5 : -0.5;
-                }
-            }
-
-            // Check upcoming cross-street intersections for red-light cross traffic!
-            if (game.sideStreets) {
-                for (const cs of game.sideStreets) {
-                    const distToIntersection = myY - (cs.y + cs.h);
-                    if (distToIntersection > -30 && distToIntersection < 340 && cs.crossCars) {
-                        const timeToArrival = Math.max(0.1, distToIntersection / mySpeed);
-
-                        for (const cc of cs.crossCars) {
-                            if (cc.exploded) continue;
-                            // Predict where cross-traffic car will be when AI reaches intersection
-                            const futureCrossX = cc.x + cc.dir * cc.speed * timeToArrival;
-                            const conflictX = Math.abs(futureCrossX - (myX + myW / 2));
-
-                            if (conflictX < 58) {
-                                // Collision threat at red light! Either brake or weave around
-                                if (distToIntersection < 190) {
-                                    this.shouldAccelerate = false;
-                                    this.shouldBrake = true;
-                                    this.inBoostBurst = false;
-                                }
-                                // Steer behind the moving cross-car
-                                this.steerDir = -cc.dir;
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // =========================================================================
-        // 2. FINITE FUEL & TEMPERATURE NOS MANAGEMENT
-        // =========================================================================
-        if (fuel <= 0 || this.shouldBrake) {
-            this.inBoostBurst = false;
-            this.shouldBoost = false;
+        if (car.blocked) {
+            this.tryPass(player);
             return;
         }
 
-        const cutoffTemp = 68.0 + (this.aggression - 0.7) * 15.0;
-        if (temp >= cutoffTemp) {
-            this.inBoostBurst = false;
-            this.shouldBoost = false;
-            return;
-        }
-
-        const startY = 600;
-        const finishY = game ? game.finishLineY : -12000;
-        const totalDist = startY - finishY;
-        const progress = Math.max(0, Math.min(1, (startY - myY) / totalDist));
-
-        const targetFuelRemaining = (1.0 - progress) * 88.0;
-
-        if (progress > 0.82 && temp < 55.0) {
-            this.inBoostBurst = true;
-        }
-
-        if (this.inBoostBurst) {
-            if (temp > 58.0 || (progress < 0.82 && fuel < targetFuelRemaining - 8.0)) {
-                this.inBoostBurst = false;
-            }
-        } else {
-            if (temp < 26.0 && fuel > targetFuelRemaining - 2.0) {
-                const chance = this.aggression * 0.65 + Math.random() * 0.35;
-                if (chance > 0.55) {
-                    this.inBoostBurst = true;
+        const hazards = this.nearbyTraffic();
+        const gap = player.y - car.y;
+        // Cover an approaching player only when there's room to get fully ahead.
+        const defend = !player.hasExploded && gap > car.height + 12 && gap < 300 &&
+            -player.velocity.y > car.getSpeed() + 25;
+        const lane = game.roadWidth / 4;
+        let best = Infinity;
+        let target = this.targetX;
+        // Try the fastest line first. Lift or brake if every path is risky.
+        const modes = this.wantsBoost(player) ? WITH_BOOST : WITHOUT_BOOST;
+        for (const mode of modes) {
+            if (best < 100) break;
+            this.predictSpeed(mode);
+            // Four lane centers and the three spaces between them. A small
+            // change penalty prevents weaving between equally safe choices.
+            for (let i = 1; i <= 7; i++) {
+                const x = game.roadX + lane * i / 2 - car.width / 2;
+                const cost = Math.abs(x - car.x) * 0.18 + (Math.abs(x - this.targetX) > 5 ? 9 : 0) +
+                    (i % 2 ? 0 : 4) + (defend ? Math.abs(player.x - x) * 0.6 : 0) +
+                    this.pathRisk(x, hazards, player) + (mode === 'brake' ? 90 : 0);
+                if (cost < best) {
+                    best = cost;
+                    target = x;
+                    car.aiBoost = mode === 'boost';
+                    car.aiBrake = mode === 'brake';
                 }
             }
         }
+        this.targetX = target;
+        car.aiSteer = steerTo(car, car.x, car.velocity.x, target);
+        car.aiAccelerate = !car.aiBrake;
+    }
 
-        this.shouldBoost = this.inBoostBurst;
+    // Forecast once per throttle choice, then reuse it across all seven paths.
+    predictSpeed(mode) {
+        const car = this.car;
+        let speed = car.getSpeed();
+        let y = car.y + car.height / 2;
+        const sprint = car.y - car.game.finishLineY < SPRINT_DISTANCE;
+        let boost = mode === 'boost';
+        for (let i = 0; i < HORIZON; i++) {
+            const elapsed = i * STEP;
+            const brake = mode === 'brake' && elapsed < 1 / 3;
+            if (car.rocketFuel <= elapsed * car.rocketConsumption ||
+                car.temperature + elapsed * car.heatBuildupRate >= (sprint ? 90 : 78) ||
+                (!sprint && speed >= this.burstSpeed)) boost = false;
+            speed = nextSpeed(car, speed, STEP, !brake, brake, boost);
+            y -= speed * STEP;
+            this.speeds[i] = speed;
+            this.positions[i] = y;
+        }
+    }
+
+    pathRisk(target, hazards, player) {
+        const car = this.car;
+        let x = car.x, vx = car.velocity.x;
+        let risk = 0;
+        let steer = 0;
+        for (let i = 0; i < HORIZON; i++) {
+            const t = (i + 1) * STEP;
+            // Hold each steering decision for five ticks, checking the gaps between them.
+            if (i % DECISION_TICKS === 0) steer = steerTo(car, x, vx, target);
+            vx = nextLateralSpeed(car, vx, this.speeds[i], steer, STEP);
+            x += vx * STEP;
+            const y = this.positions[i];
+            for (const h of hazards) {
+                if (Math.abs(h.y + h.vy * t - y) > h.halfY) continue;
+                const clearance = Math.abs(h.x + h.vx * t - (x + car.width / 2)) - h.halfX;
+                // Reject collisions before weighing comfort or lane preference.
+                if (clearance < 0) return 1000 + (HORIZON - i) * 20 - clearance;
+                risk = Math.max(risk, 2 * (18 - clearance));
+            }
+            // Prefer getting around a slower player before reaching their bumper.
+            if (!player.hasExploded && player.y <= car.y &&
+                Math.abs(player.y + player.height / 2 + player.velocity.y * t - y) < car.height + 10 &&
+                Math.abs(player.x - x) < car.width + 10) risk = Math.max(risk, 80);
+        }
+        return risk;
     }
 }

@@ -1,0 +1,98 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { AIController } from '../web_build/ai.js';
+import { PHYSICS_STEP, nextSpeed, nextLateralSpeed } from '../web_build/motion.js';
+
+function setup() {
+    const player = { x: 560, y: 1200, width: 44, height: 82, velocity: { x: 0, y: 0 } };
+    const game = {
+        car1: player, roadX: 470, roadWidth: 340, startY: 600, finishLineY: -12000,
+        trafficCars: [], sideStreets: []
+    };
+    const car = {
+        game, x: 660.5, y: 600, width: 44, height: 82, velocity: { x: 0, y: -400 },
+        maxSpeed: 520, boostMaxSpeed: 880, baseAcceleration: 460, brakeDeceleration: 780,
+        maxSteerSpeed: 290, steerPower: 1800, rocketBoostPower: 1250,
+        temperature: 0, heatBuildupRate: 50, rocketFuel: 0, rocketConsumption: 13.5,
+        getSpeed() { return -this.velocity.y; }
+    };
+    const ai = new AIController(car);
+    const tick = () => {
+        ai.update(PHYSICS_STEP);
+        const speed = nextSpeed(car, car.getSpeed(), PHYSICS_STEP, car.aiAccelerate, car.aiBrake, car.aiBoost);
+        car.velocity.y = -speed;
+        car.velocity.x = nextLateralSpeed(car, car.velocity.x, speed, car.aiSteer, PHYSICS_STEP);
+        car.x += car.velocity.x * PHYSICS_STEP;
+        car.y -= speed * PHYSICS_STEP;
+    };
+    return { ai, car, game, player, tick };
+}
+
+test('The rival avoids steering around stopped cars into moving cross traffic', () => {
+    const { ai, car, game, tick } = setup();
+    game.trafficCars = [661, 747].map(x => ({ x, y: 382, w: 42, h: 80, isBraking: true }));
+    const cross = { x: 438, y: 307, speed: 150, dir: 1 };
+    game.sideStreets = [{ y: 264, h: 148, crossCars: [cross] }];
+    ai.makeDecision();
+    for (let i = 0; i < 200; i++) {
+        tick();
+        cross.x += cross.dir * cross.speed * PHYSICS_STEP;
+        for (const obstacle of game.trafficCars) {
+            assert.ok(Math.abs(car.x + 22 - (obstacle.x + 21)) >= 23 || Math.abs(car.y + 41 - (obstacle.y + 40)) >= 61);
+        }
+        assert.ok(Math.abs(car.x + 22 - cross.x) >= 40 || Math.abs(car.y + 41 - cross.y) >= 44);
+    }
+    assert.ok(car.y + car.height < cross.y);
+});
+
+test('The rival brakes for a closed road and accelerates once a lane opens', () => {
+    const { ai, car, game } = setup();
+    game.trafficCars = [490, 532, 574, 616, 658, 700, 742].map(x =>
+        ({ x, y: 340, w: 42, h: 80, isBraking: true }));
+    ai.makeDecision();
+    assert.equal(car.aiBrake, true);
+    assert.equal(car.aiBoost, false);
+    game.trafficCars.length = 0;
+    ai.makeDecision();
+    assert.equal(car.aiBrake, false);
+    assert.equal(car.aiAccelerate, true);
+});
+
+test('The rival covers a closing player and gives space once alongside', () => {
+    const { ai, car, player } = setup();
+    player.y = car.y + 190;
+    player.velocity.y = -610;
+    ai.makeDecision();
+    assert.ok(car.aiSteer < 0);
+    player.y = car.y + 30;
+    ai.makeDecision();
+    assert.equal(car.aiSteer, 0);
+});
+
+test('The rival pulls out before catching a slower player', () => {
+    const { ai, car, player } = setup();
+    player.x = car.x;
+    player.y = car.y - 200;
+    player.velocity.y = -100;
+    ai.makeDecision();
+    assert.ok(Math.abs(ai.targetX - player.x) >= player.width);
+});
+
+test('NOS use respects fuel, heat and an actual block even in the final sprint', () => {
+    const { ai, car, game } = setup();
+    car.y = game.finishLineY + 900;
+    car.rocketFuel = 15;
+    ai.makeDecision();
+    assert.equal(car.aiBoost, true);
+    car.temperature = 91;
+    ai.makeDecision();
+    assert.equal(car.aiBoost, false);
+    car.temperature = 0;
+    car.rocketFuel = 0;
+    ai.makeDecision();
+    assert.equal(car.aiBoost, false);
+    car.rocketFuel = 15;
+    car.blocked = true;
+    ai.makeDecision();
+    assert.equal(car.aiBoost, false);
+});

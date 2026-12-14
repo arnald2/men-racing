@@ -1,5 +1,5 @@
 // --- particles.js ---
-import { glow } from './lighting.js?v=8';
+import { haloSprite } from './lighting.js?v=10';
 import { randRange } from './utils.js?v=7';
 
 export class Particle {
@@ -22,11 +22,14 @@ export class Particle {
         this.alpha = this.lifetime / this.maxLifetime;
     }
 
-    draw(ctx) {
+    draw(ctx, viewTop, viewBottom) {
         // Soft, stretched light trails for fast exhaust and sparks.
         const radius = this.size * (1.3 + this.alpha * 0.7);
         const length = Math.max(0, this.vy - 100) * 0.08;
-        glow(ctx, this.x, this.y, radius, radius + length, this.color, this.alpha ** 2 * 0.74);
+        const ry = radius + length;
+        if (this.y + ry < viewTop || this.y - ry > viewBottom) return;
+        ctx.globalAlpha = this.alpha ** 2 * 0.74;
+        ctx.drawImage(haloSprite(this.color), this.x - radius, this.y - ry, radius * 2, ry * 2);
     }
 }
 
@@ -64,16 +67,19 @@ export class ParticleSystem {
     }
 
     update(dt) {
-        for (let i = this.particles.length - 1; i >= 0; i--) {
-            const p = this.particles[i];
-            p.update(dt);
-            if (p.lifetime <= 0) {
-                this.particles.splice(i, 1);
-            }
+        let alive = 0;
+        for (const particle of this.particles) {
+            particle.update(dt);
+            if (particle.lifetime > 0) this.particles[alive++] = particle;
         }
+        this.particles.length = alive;
     }
 
-    draw(ctx) {
-        for (const p of this.particles) p.draw(ctx);
+    draw(ctx, viewTop, viewBottom) {
+        if (!this.particles.length) return;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (const p of this.particles) p.draw(ctx, viewTop, viewBottom);
+        ctx.restore();
     }
 }
