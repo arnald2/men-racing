@@ -1,14 +1,14 @@
 // --- main.js ---
 import './music.js?v=8';
-import { shopsForBlock, paintShops, streetSigns } from './roadside.js?v=10';
-import { drawMenu, menuHit } from './menu.js?v=11';
+import { shopsForBlock, paintShops, paintFoodTruck, streetSigns } from './roadside.js?v=13';
+import { drawMenu, menuHit } from './menu.js?v=14';
 import { glow, lightStreet, makeRoad, reflect } from './lighting.js?v=10';
 import { CAR_TYPES, randRange, clamp } from './utils.js?v=7';
 import { Input } from './input.js?v=8';
 import { PHYSICS_STEP } from './motion.js?v=11';
 import { resolveRacerContact } from './contact.js?v=10';
-import { Car } from './car.js?v=11';
-import { AIController } from './ai.js?v=11';
+import { Car } from './car.js?v=14';
+import { AIController } from './ai.js?v=14';
 import { ParticleSystem } from './particles.js?v=10';
 import {
     drawVictory,
@@ -16,6 +16,11 @@ import {
     drawDriverFlying,
     drawDriverSplatOnGlass
 } from './drivers.js?v=10';
+
+const RACE_METERS = 600;
+const PIXELS_PER_METER = 20;
+const TILE_HEIGHT = 512;
+const TILE_MARGIN = 24; // Allow for horizontal camera shake.
 
 class Game {
     constructor() {
@@ -51,8 +56,10 @@ class Game {
 
         // Game World & 4-Lane W 49th Street Dimensions
         this.startY = 600;
-        this.finishLineY = -12000;
+        this.finishLineY = this.startY - RACE_METERS * PIXELS_PER_METER;
         this.gridQueue = null;
+        // At most three tiles intersect the 720px view. Keep one more ahead.
+        this.roadTiles = new Array(4);
         this.roadWidth = 340;
         this.asphalt = this.ctx.createPattern(makeRoad(this.roadWidth), 'repeat');
         this.vignette = this.ctx.createRadialGradient(640, 370, 205, 640, 370, 760);
@@ -94,13 +101,11 @@ class Game {
             p1: {
                 title: document.querySelector('#p1-panel h2'),
                 speed: document.getElementById('p1-speed'),
-                fuel: document.getElementById('p1-fuel'),
                 temp: document.getElementById('p1-temp')
             },
             p2: {
                 title: document.querySelector('#p2-panel h2'),
                 speed: document.getElementById('p2-speed'),
-                fuel: document.getElementById('p2-fuel'),
                 temp: document.getElementById('p2-temp')
             },
             centerMsg: document.getElementById('center-message'),
@@ -490,7 +495,6 @@ class Game {
         // 0. Always animate elevated SR-826 Palmetto Expressway overhead traffic
         for (const oc of this.overpassCars) {
             oc.x += oc.dir * oc.speed * dt;
-            oc.wheelPhase = (oc.wheelPhase || 0) + oc.speed * 0.45 * dt;
             if (oc.dir === 1 && oc.x > this.canvas.width + 280) {
                 oc.x = -280;
             } else if (oc.dir === -1 && oc.x < -280) {
@@ -695,12 +699,6 @@ class Game {
         }
 
         this.checkFinish();
-
-        // UI Updates
-        if (this.car1) {
-            this.updateUI(this.car1, this.ui.p1);
-            this.updateUI(this.car2, this.ui.p2);
-        }
     }
 
     updateUI(car, uiElements) {
@@ -710,26 +708,15 @@ class Game {
             uiElements.speed.textContent = mph;
             uiElements.mph = mph;
         }
-        const fuel = Math.ceil(car.rocketFuel);
         const temp = Math.floor(car.temperature);
-        if (uiElements.fuelPercent !== fuel) {
-            uiElements.fuel.style.width = `${fuel}%`;
-            uiElements.fuelPercent = fuel;
-        }
         if (uiElements.tempPercent !== temp) {
-            uiElements.temp.style.width = `${temp}%`;
+            uiElements.temp.style.transform = `translateX(${temp}%)`;
             uiElements.tempPercent = temp;
         }
-        const fuelBorder = car.rocketFuel <= 0 ? '2px solid #ff4757' :
-            car.rocketFuel <= 22 ? '2px solid #ffa502' : 'none';
-        const tempBorder = car.temperature > car.dangerTemperature ? '2px solid red' : 'none';
-        if (uiElements.fuelBorder !== fuelBorder) {
-            uiElements.fuel.parentElement.style.border = fuelBorder;
-            uiElements.fuelBorder = fuelBorder;
-        }
-        if (uiElements.tempBorder !== tempBorder) {
-            uiElements.temp.parentElement.style.border = tempBorder;
-            uiElements.tempBorder = tempBorder;
+        const hot = car.temperature > car.dangerTemperature;
+        if (uiElements.hot !== hot) {
+            uiElements.temp.parentElement.classList.toggle('hot', hot);
+            uiElements.hot = hot;
         }
     }
 
@@ -824,18 +811,20 @@ class Game {
     }
 
     prepareGrid() {
-        // Amortize the initial storefronts and palms across the driver selection screen.
+        // Warm the starting grid a section at a time during driver selection.
         if (!this.gridQueue) {
             this.generateEnvironment();
-            const top = this.startY - this.canvas.height * 0.72;
-            this.gridQueue = this.envObjects.filter(obj =>
-                (obj.type === 'strip_mall' || obj.type === 'tree_palm') && obj.y + obj.h + 120 > top);
+            const first = Math.floor((this.startY - this.canvas.height * 0.72) / TILE_HEIGHT);
+            this.gridQueue = [first, first + 1, first - 1];
         }
-        const obj = this.gridQueue.shift();
-        if (obj) this.cacheScenery(obj);
+        if (this.gridQueue.length) this.roadTile(this.gridQueue.shift());
+        else if (!this.deckLayer) this.prepareOverpass();
     }
 
     generateEnvironment() {
+        for (const tile of this.roadTiles) {
+            if (tile) tile.index = null;
+        }
         this.envObjects = [];
         this.groundDetails = [];
         this.sideStreets = [];
@@ -1056,17 +1045,16 @@ class Game {
                         continue;
                     }
                 } else if (roll < 0.84) {
-                    const standH = 95;
-                    const standW = 125;
-                    const yTop = cursorY - standH;
+                    const lotW = 192;
+                    const lotH = 95;
+                    const yTop = cursorY - lotH;
                     if (isZoneClear(yTop, cursorY)) {
-                        const x = side === 'left' ? roadX - standW - 45 : roadX + roadWidth + 45;
+                        const x = side === 'left' ? roadX - lotW - 45 : roadX + roadWidth + 45;
                         this.envObjects.push({
-                            x, y: yTop, w: standW, h: standH,
-                            type: 'spectator_stand', side,
-                            flashes: []
+                            x, y: yTop, w: lotW, h: lotH, type: 'food_truck', side,
+                            menuIndex: Math.floor(blockCounter / 3) + (side === 'left' ? 0 : 1)
                         });
-                        const palmX = side === 'left' ? x - 55 : x + standW + 10;
+                        const palmX = side === 'left' ? x - 80 : x + lotW + 10;
                         this.envObjects.push(this.generatePalmData(palmX, yTop, side, 'coconut'));
                         cursorY = yTop - randRange(50, 80);
                         blockCounter++;
@@ -1158,7 +1146,7 @@ class Game {
         this.streetlights = this.envObjects.filter(obj => obj.type === 'streetlight');
         const layerPriority = {
             strip_mall: 1,
-            spectator_stand: 2,
+            food_truck: 2,
             billboard: 3,
             utility_pole: 4,
             tree_palm: 5,
@@ -1170,6 +1158,7 @@ class Game {
             if (pa !== pb) return pa - pb;
             return b.y - a.y;
         });
+        this.palms = this.envObjects.filter(obj => obj.type === 'tree_palm');
     }
 
     drawHorizontalCar(ctx, cx, cy, dir, color, lightsOn = false) {
@@ -1329,7 +1318,7 @@ class Game {
         // 1. Draw Active Cross-Traffic Cars driving across the intersection (Full 80x42 size!)
         if (cs.crossCars) {
             for (const cc of cs.crossCars) {
-                if (cc.exploded) continue;
+                if (cc.exploded || cc.x < -170 || cc.x > this.canvas.width + 170) continue;
                 Car.drawCivilianCar(ctx, {
                     x: cc.x - 21,
                     y: cc.y - 40,
@@ -1389,29 +1378,17 @@ class Game {
         }
     }
 
-    cacheScenery(obj) {
-        if (obj.layer) return;
-        const layer = document.createElement('canvas');
-        if (obj.type === 'tree_palm') {
+    drawPalmTree(ctx, obj) {
+        // Only the swaying palms need a separate layer from the street.
+        if (!obj.layer) {
+            const layer = document.createElement('canvas');
             layer.width = 136;
             layer.height = Math.ceil(obj.h) + 72;
             const paint = layer.getContext('2d');
             paint.translate(68 - (obj.x + obj.w / 2), layer.height - 24 - (obj.y + obj.h));
             this.paintPalmTree(paint, obj);
-        } else {
-            // Include space for driveways, neon spill and parked headlights.
-            layer.width = obj.w + 176;
-            layer.height = obj.h + 176;
-            const paint = layer.getContext('2d');
-            paint.translate(88 - obj.x, 88 - Math.floor(obj.y));
-            this.paintStripMall(paint, obj);
+            obj.layer = layer;
         }
-        obj.layer = layer;
-    }
-
-    drawPalmTree(ctx, obj) {
-        // Paint the hundreds of individual leaflets once, then sway around the trunk base.
-        this.cacheScenery(obj);
         const x = obj.x + obj.w / 2;
         const y = obj.y + obj.h;
         const sway = Math.sin(performance.now() * 0.0016 + obj.rotationOffset) * 0.028;
@@ -1577,11 +1554,6 @@ class Game {
         ctx.fill();
     }
 
-    drawStripMall(ctx, obj) {
-        this.cacheScenery(obj);
-        ctx.drawImage(obj.layer, obj.x - 88, Math.floor(obj.y) - 88);
-    }
-
     paintStripMall(ctx, obj) {
         const roadX = this.roadX;
         const roadWidth = this.roadWidth;
@@ -1721,62 +1693,6 @@ class Game {
         ctx.fillRect(parkX, obj.y, parkW, obj.h);
 
         paintShops(ctx, obj);
-    }
-
-    drawGrandstand(ctx, obj) {
-        ctx.fillStyle = "#4b4f56";
-        ctx.fillRect(obj.x, obj.y, obj.w, obj.h);
-
-        ctx.fillStyle = "#1e272e";
-        ctx.fillRect(obj.x - 5, obj.y, obj.w + 10, 10);
-
-        const rows = 4;
-        const rowHeight = 12;
-        const seatColors = ['#ff4757', '#2ed573', '#1e90ff', '#ffa502', '#ffffff'];
-
-        for (let r = 0; r < rows; r++) {
-            const ry = obj.y + 16 + r * rowHeight;
-            ctx.fillStyle = "#718093";
-            ctx.fillRect(obj.x + 4, ry, obj.w - 8, 4);
-
-            for (let s = 10; s < obj.w - 10; s += 8) {
-                const cIdx = Math.abs(Math.sin(s * 1.5 + r * 3) * 10) % seatColors.length;
-                ctx.fillStyle = seatColors[Math.floor(cIdx)];
-                ctx.beginPath();
-                ctx.arc(obj.x + s, ry - 3, 2.5, 0, Math.PI * 2);
-                ctx.fill();
-            }
-        }
-
-        const frameDt = 0.016;
-        if (Math.random() < 0.22) {
-            const fx = obj.x + randRange(10, obj.w - 10);
-            const fy = obj.y + randRange(15, obj.h - 10);
-            obj.flashes.push({ x: fx, y: fy, life: 0.12 });
-        }
-
-        ctx.fillStyle = "#ffffff";
-        for (let i = obj.flashes.length - 1; i >= 0; i--) {
-            const f = obj.flashes[i];
-
-            ctx.beginPath();
-            ctx.arc(f.x, f.y, 4, 0, Math.PI * 2);
-            ctx.fill();
-
-            ctx.strokeStyle = "#ffffc0";
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.moveTo(f.x - 8, f.y);
-            ctx.lineTo(f.x + 8, f.y);
-            ctx.moveTo(f.x, f.y - 8);
-            ctx.lineTo(f.x, f.y + 8);
-            ctx.stroke();
-
-            f.life -= frameDt;
-            if (f.life <= 0) {
-                obj.flashes.splice(i, 1);
-            }
-        }
     }
 
     drawBillboard(ctx, obj) {
@@ -1982,19 +1898,18 @@ class Game {
         ctx.restore();
     }
 
-    drawOverpassDeck(ctx, y) {
-        const overpassHeight = this.overpassHeight;
+    prepareOverpass() {
+        // The deck moves with parallax. Cache its structure separately from
+        // the ground and keep a narrow sign layer above moving highway cars.
         const w = this.canvas.width;
-
-        // Cut away the deck above the four playable lanes, including its vehicles
-        // and signs. All street traffic remains visible at its real collision position.
+        const overpassHeight = this.overpassHeight;
         const left = this.roadX - 20;
         const right = this.roadX + this.roadWidth + 20;
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(0, y - 130, left, overpassHeight + 260);
-        ctx.rect(right, y - 130, w - right, overpassHeight + 260);
-        ctx.clip();
+        const y = 130;
+        this.deckLayer = document.createElement('canvas');
+        this.deckLayer.width = w;
+        this.deckLayer.height = overpassHeight + 260;
+        const ctx = this.deckLayer.getContext('2d');
 
         // 1. Concrete bridge edge fascia & elevated highway asphalt deck
         ctx.fillStyle = this.asphalt;
@@ -2074,33 +1989,31 @@ class Game {
             }
         }
 
-        // 4. Perspective-Enlarged Overhead Highway Vehicles (1.32x larger than ground cars!)
-        // Ground cars = 42x80; Elevated overpass cars = 56x106 (horizontal 106x56) + 186x60 semi-trucks!
-        const elevatedCarW = 56;
-        const elevatedCarH = 106;
-        for (const oc of this.overpassCars) {
-            const carY = y + oc.yOffset;
-            if (oc.isSemi) {
-                this.drawOverpassTruck(ctx, oc.x, carY, oc.dir, oc.color);
-            } else {
-                Car.drawCivilianCar(ctx, {
-                    x: oc.x - elevatedCarW / 2,
-                    y: carY - elevatedCarH / 2,
-                    width: elevatedCarW,
-                    height: elevatedCarH,
-                    color: oc.color,
-                    bodyType: oc.bodyType || 'sedan',
-                    wheelPhase: oc.wheelPhase || 0,
-                    angle: oc.dir === 1 ? Math.PI / 2 : -Math.PI / 2,
-                    lightsOn: true,
-                    shadowOffsetX: 2,
-                    shadowOffsetY: 5
-                });
-            }
+        // The four playable lanes must remain visible at their true positions.
+        ctx.clearRect(left, 0, right - left, this.deckLayer.height);
+        // Faint continuous edges connect the two halves of the elevated expressway.
+        ctx.save();
+        const girder = ctx.createLinearGradient(left, 0, right, 0);
+        girder.addColorStop(0, '#bbd1df99');
+        girder.addColorStop(0.16, '#bbd1df19');
+        girder.addColorStop(0.84, '#bbd1df19');
+        girder.addColorStop(1, '#bbd1df99');
+        ctx.fillStyle = girder;
+        for (const beamY of [y, y + overpassHeight - 18]) {
+            ctx.fillRect(left, beamY, right - left, 18);
+            ctx.fillRect(left, beamY + 3, right - left, 2);
         }
+        ctx.restore();
+        this.signLayer = document.createElement('canvas');
+        this.signLayer.width = 56;
+        this.signLayer.height = overpassHeight + 4;
+        this.paintOverpassSign(this.signLayer.getContext('2d'));
+    }
 
-        // 5. Elevated Green Florida Highway Overhead Sign Gantry ("SR 826 PALMETTO EXPY")
-        const gantryX = right + 80;
+    paintOverpassSign(ctx) {
+        const overpassHeight = this.overpassHeight;
+        const y = 2;
+        const gantryX = this.signLayer.width / 2;
         ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
         ctx.fillRect(gantryX - 18, y + 10, 42, overpassHeight - 20);
         ctx.fillStyle = "#b2bec3";
@@ -2135,22 +2048,54 @@ class Game {
             ctx.fillText(sp.sub, 0, 10);
             ctx.restore();
         }
+    }
 
-        ctx.restore();
-
-        // Faint continuous edges connect the two halves of the elevated expressway.
-        ctx.save();
-        const girder = ctx.createLinearGradient(left, 0, right, 0);
-        girder.addColorStop(0, '#bbd1df99');
-        girder.addColorStop(0.16, '#bbd1df19');
-        girder.addColorStop(0.84, '#bbd1df19');
-        girder.addColorStop(1, '#bbd1df99');
-        ctx.fillStyle = girder;
-        for (const beamY of [y, y + overpassHeight - 18]) {
-            ctx.fillRect(left, beamY, right - left, 18);
-            ctx.fillRect(left, beamY + 3, right - left, 2);
+    prepareHighwayVehicle(car) {
+        // These background vehicles only translate. Bake each one with its
+        // headlights so crossing the bridge costs a single image per vehicle.
+        const layer = document.createElement('canvas');
+        const rear = car.isSemi ? 96 : 80;
+        const front = 216;
+        layer.width = front + rear;
+        layer.height = 168;
+        const cx = car.dir === 1 ? rear : front;
+        const cy = layer.height / 2;
+        const ctx = layer.getContext('2d');
+        if (car.isSemi) {
+            this.drawOverpassTruck(ctx, cx, cy, car.dir, car.color);
+        } else {
+            Car.drawCivilianCar(ctx, {
+                x: cx - 28, y: cy - 53, width: 56, height: 106,
+                color: car.color, bodyType: car.bodyType, wheelPhase: car.wheelPhase,
+                angle: car.dir * Math.PI / 2, lightsOn: true,
+                shadowOffsetX: 2, shadowOffsetY: 5
+            });
         }
-        ctx.restore();
+        car.layer = layer;
+        car.centerX = cx;
+    }
+
+    drawOverpassDeck(ctx, y, viewTop, viewBottom) {
+        if (!this.deckLayer) this.prepareOverpass();
+        ctx.drawImage(this.deckLayer, 0, y - 130);
+        const left = this.roadX - 20;
+        const right = this.roadX + this.roadWidth + 20;
+        for (const car of this.overpassCars) {
+            const cy = y + car.yOffset;
+            if (cy + 84 < viewTop || cy - 84 > viewBottom) continue;
+            if (!car.layer) this.prepareHighwayVehicle(car);
+            const { layer, centerX } = car;
+            const x = car.x - centerX;
+            // A vehicle is narrower than the cutaway. Crop its image at the
+            // nearer edge so even the headlight beam stays off the race lanes.
+            const start = x < left ? x : Math.max(x, right);
+            const end = x < left ? Math.min(x + layer.width, left) : x + layer.width;
+            const width = end - start;
+            if (width <= 0 || start >= this.canvas.width || end <= 0) continue;
+            ctx.drawImage(layer, start - x, 0, width, layer.height,
+                start, cy - layer.height / 2, width, layer.height);
+        }
+        ctx.drawImage(this.signLayer, right + 80 - this.signLayer.width / 2, y - 2);
     }
 
     drawSpeedBlurOverlay(ctx) {
@@ -2552,6 +2497,11 @@ class Game {
             return;
         }
 
+        // Catch-up ticks share one HUD update and one canvas render.
+        if (!this.winner) {
+            this.updateUI(this.car1, this.ui.p1);
+            this.updateUI(this.car2, this.ui.p2);
+        }
         if (!this.victoryFrame) this.drawRace();
         if (this.winner) {
             // Preserve the finish scene without re-rendering the street under the dance.
@@ -2569,81 +2519,87 @@ class Game {
         }
     }
 
-    drawRace() {
-        // 1. Moonlit grass
-        this.ctx.fillStyle = "#0a2025";
-        this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    roadTile(index) {
+        // Recycle the canvases as the camera moves toward negative world Y.
+        const count = this.roadTiles.length;
+        const slot = ((index % count) + count) % count;
+        let tile = this.roadTiles[slot];
+        if (!tile) {
+            const canvas = document.createElement('canvas');
+            canvas.width = this.canvas.width + TILE_MARGIN * 2;
+            canvas.height = TILE_HEIGHT + 2; // Overlap to cover fractional scroll positions.
+            tile = this.roadTiles[slot] = { canvas, ctx: canvas.getContext('2d', { alpha: false }) };
+        }
+        if (tile.index !== index) {
+            const top = index * TILE_HEIGHT;
+            const { ctx, canvas } = tile;
+            ctx.save();
+            ctx.fillStyle = '#0a2025';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.translate(TILE_MARGIN, -top);
+            this.paintStreet(ctx, top, top + canvas.height);
+            ctx.restore();
+            tile.index = index;
+        }
+        return tile.canvas;
+    }
 
-        // High-speed camera shake, NOS lead offset, player splat jolt & gentle rival bounce tap!
-        const splatShake = (this.driverSplat && this.driverSplat.impactShake) ? this.driverSplat.impactShake : 0;
-        const bounceTap = (this.opponentBounce && this.opponentBounce.impactTap) ? this.opponentBounce.impactTap : 0;
-        const speedShake = this.car1.isBoosting && !this.car1.blocked ? 2.8 : this.speedBlurAmount * 1.2;
-        const shakeAmp = Math.max(this.raceFinished ? 0 : speedShake, splatShake, bounceTap);
-        const shakeX = shakeAmp > 0.1 ? (Math.random() - 0.5) * shakeAmp * 2 : 0;
-        const shakeY = shakeAmp > 0.1 ? (Math.random() - 0.5) * shakeAmp * 2 : 0;
-
-        const cameraY = this.car1.y - (this.canvas.height * 0.72) - this.cameraLeadOffset + shakeY;
-        const viewTop = cameraY;
-        const viewBottom = cameraY + this.canvas.height;
+    paintStreet(ctx, viewTop, viewBottom) {
         const roadX = this.roadX;
         const roadWidth = this.roadWidth;
-
-        this.ctx.save();
-        this.ctx.translate(shakeX, -cameraY);
-
-        // 2. Draw ground details
+        // Draw ground details
         for (const gd of this.groundDetails) {
             if (gd.y > viewTop - 100 && gd.y < viewBottom + 100) {
-                this.ctx.fillStyle = gd.color;
+                ctx.fillStyle = gd.color;
                 if (gd.type === 'grass_patch') {
-                    this.ctx.beginPath();
-                    this.ctx.arc(gd.x, gd.y, gd.size, 0, Math.PI * 2);
-                    this.ctx.arc(gd.x + gd.size * 0.6, gd.y - gd.size * 0.4, gd.size * 0.8, 0, Math.PI * 2);
-                    this.ctx.arc(gd.x - gd.size * 0.5, gd.y - gd.size * 0.3, gd.size * 0.7, 0, Math.PI * 2);
-                    this.ctx.fill();
+                    ctx.beginPath();
+                    ctx.arc(gd.x, gd.y, gd.size, 0, Math.PI * 2);
+                    ctx.arc(gd.x + gd.size * 0.6, gd.y - gd.size * 0.4, gd.size * 0.8, 0, Math.PI * 2);
+                    ctx.arc(gd.x - gd.size * 0.5, gd.y - gd.size * 0.3, gd.size * 0.7, 0, Math.PI * 2);
+                    ctx.fill();
                 } else {
-                    this.ctx.fillRect(gd.x, gd.y, gd.size * 1.5, gd.size);
+                    ctx.fillRect(gd.x, gd.y, gd.size * 1.5, gd.size);
                 }
             }
         }
 
-        // 3. Draw concrete sidewalks along W 49th St margins (clipped to viewport!)
+        // Draw concrete sidewalks along W 49th St margins (clipped to viewport!)
         const stripTopY = viewTop - 80;
-        const stripHeight = this.canvas.height + 160;
-        this.ctx.fillStyle = "#45526d";
-        this.ctx.fillRect(roadX - 35, stripTopY, 25, stripHeight);
-        this.ctx.fillRect(roadX + roadWidth + 10, stripTopY, 25, stripHeight);
+        const stripHeight = viewBottom - viewTop + 160;
+        ctx.fillStyle = "#45526d";
+        ctx.fillRect(roadX - 35, stripTopY, 25, stripHeight);
+        ctx.fillRect(roadX + roadWidth + 10, stripTopY, 25, stripHeight);
 
-        this.ctx.strokeStyle = "#263249";
-        this.ctx.lineWidth = 1;
-        this.ctx.beginPath();
+        ctx.strokeStyle = "#263249";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
         const startJointY = Math.floor(stripTopY / 60) * 60;
         const endJointY = viewBottom + 80;
         for (let jy = startJointY; jy < endJointY; jy += 60) {
-            this.ctx.moveTo(roadX - 35, jy);
-            this.ctx.lineTo(roadX - 10, jy);
-            this.ctx.moveTo(roadX + roadWidth + 10, jy);
-            this.ctx.lineTo(roadX + roadWidth + 35, jy);
+            ctx.moveTo(roadX - 35, jy);
+            ctx.lineTo(roadX - 10, jy);
+            ctx.moveTo(roadX + roadWidth + 10, jy);
+            ctx.lineTo(roadX + roadWidth + 35, jy);
         }
-        this.ctx.stroke();
+        ctx.stroke();
 
-        // 4. Draw Main Road (4-lane W 49th Street asphalt, clipped to viewport!)
-        this.ctx.save();
-        this.ctx.translate(roadX, 0);
-        this.ctx.fillStyle = this.asphalt;
-        this.ctx.fillRect(0, stripTopY, roadWidth, stripHeight);
-        this.ctx.restore();
+        // Draw Main Road (4-lane W 49th Street asphalt, clipped to viewport!)
+        ctx.save();
+        ctx.translate(roadX, 0);
+        ctx.fillStyle = this.asphalt;
+        ctx.fillRect(0, stripTopY, roadWidth, stripHeight);
+        ctx.restore();
 
         // Storm drains only along the main road shoulders.
         for (let y = Math.floor(stripTopY / 512) * 512; y < viewBottom + 80; y += 512) {
             const x = roadX + (y % 1024 ? 4 : roadWidth - 17);
-            this.ctx.fillStyle = '#38435a';
-            this.ctx.fillRect(x, y, 13, 34);
-            this.ctx.fillStyle = '#060c19';
-            for (let j = 0; j < 8; j++) this.ctx.fillRect(x + 1, y + j * 4 + 1, 11, 3);
+            ctx.fillStyle = '#38435a';
+            ctx.fillRect(x, y, 13, 34);
+            ctx.fillStyle = '#060c19';
+            for (let j = 0; j < 8; j++) ctx.fillRect(x + 1, y + j * 4 + 1, 11, 3);
         }
 
-        // 5. Draw alternating red/white curbs along road edges
+        // Draw alternating red/white curbs along road edges
         const curbWidth = 10;
         const segmentLength = 35;
         const startCurbY = Math.floor(stripTopY / segmentLength) * segmentLength;
@@ -2651,65 +2607,124 @@ class Game {
 
         for (let cy = startCurbY; cy < endCurbY; cy += segmentLength) {
             const isRed = Math.abs(Math.floor(cy / segmentLength)) % 2 === 0;
-            this.ctx.fillStyle = isRed ? "#ac273e" : "#8598b8";
-            this.ctx.fillRect(roadX - curbWidth, cy, curbWidth, segmentLength);
-            this.ctx.fillRect(roadX + roadWidth, cy, curbWidth, segmentLength);
+            ctx.fillStyle = isRed ? "#ac273e" : "#8598b8";
+            ctx.fillRect(roadX - curbWidth, cy, curbWidth, segmentLength);
+            ctx.fillRect(roadX + roadWidth, cy, curbWidth, segmentLength);
         }
 
-        // 6. Draw Intersecting Side Streets (pavement & crosswalks)
+        // Draw Intersecting Side Streets (pavement & crosswalks)
         for (const cs of this.sideStreets) {
             if (cs.y + cs.h + 80 > viewTop && cs.y - 80 < viewBottom) {
-                this.drawSideStreet(this.ctx, cs);
+                this.drawSideStreet(ctx, cs);
             }
         }
 
-        // 7. Draw 4-Lane Markings on W 49th Street (clipped to viewport & phase-locked to world Y)
+        // Draw 4-Lane Markings on W 49th Street (clipped to viewport & phase-locked to world Y)
         const laneW = roadWidth / 4;
         const dashPeriod = 60;
         const dashStartY = Math.floor(stripTopY / dashPeriod) * dashPeriod;
         const dashEndY = viewBottom + 80;
 
-        this.ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
-        this.ctx.setLineDash([28, 32]);
-        this.ctx.lineWidth = 2;
-        this.ctx.beginPath();
-        this.ctx.moveTo(roadX + laneW, dashStartY);
-        this.ctx.lineTo(roadX + laneW, dashEndY);
-        this.ctx.moveTo(roadX + laneW * 3, dashStartY);
-        this.ctx.lineTo(roadX + laneW * 3, dashEndY);
-        this.ctx.stroke();
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
+        ctx.setLineDash([28, 32]);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(roadX + laneW, dashStartY);
+        ctx.lineTo(roadX + laneW, dashEndY);
+        ctx.moveTo(roadX + laneW * 3, dashStartY);
+        ctx.lineTo(roadX + laneW * 3, dashEndY);
+        ctx.stroke();
 
         // Center divider & side margins (clipped to viewport)
-        this.ctx.strokeStyle = "#c8973b";
-        this.ctx.setLineDash([]);
-        this.ctx.lineWidth = 2;
-        this.ctx.beginPath();
-        this.ctx.moveTo(this.canvas.width / 2 - 2, stripTopY);
-        this.ctx.lineTo(this.canvas.width / 2 - 2, dashEndY);
-        this.ctx.moveTo(this.canvas.width / 2 + 2, stripTopY);
-        this.ctx.lineTo(this.canvas.width / 2 + 2, dashEndY);
-        this.ctx.moveTo(roadX + 2, stripTopY);
-        this.ctx.lineTo(roadX + 2, dashEndY);
-        this.ctx.moveTo(roadX + roadWidth - 2, stripTopY);
-        this.ctx.lineTo(roadX + roadWidth - 2, dashEndY);
-        this.ctx.stroke();
+        ctx.strokeStyle = "#c8973b";
+        ctx.setLineDash([]);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(this.canvas.width / 2 - 2, stripTopY);
+        ctx.lineTo(this.canvas.width / 2 - 2, dashEndY);
+        ctx.moveTo(this.canvas.width / 2 + 2, stripTopY);
+        ctx.lineTo(this.canvas.width / 2 + 2, dashEndY);
+        ctx.moveTo(roadX + 2, stripTopY);
+        ctx.lineTo(roadX + 2, dashEndY);
+        ctx.moveTo(roadX + roadWidth - 2, stripTopY);
+        ctx.lineTo(roadX + roadWidth - 2, dashEndY);
+        ctx.stroke();
 
         // Retroreflective road studs between the stripes.
         for (let y = Math.floor(stripTopY / 120) * 120; y < dashEndY; y += 120) {
-            this.ctx.fillStyle = '#ffe79c';
-            this.ctx.fillRect(roadX + roadWidth / 2 - 1, y, 2, 3);
-            this.ctx.fillStyle = '#bcd8fb';
-            for (const x of [roadX + 5, roadX + roadWidth - 7]) this.ctx.fillRect(x, y, 2, 3);
+            ctx.fillStyle = '#ffe79c';
+            ctx.fillRect(roadX + roadWidth / 2 - 1, y, 2, 3);
+            ctx.fillStyle = '#bcd8fb';
+            for (const x of [roadX + 5, roadX + roadWidth - 7]) ctx.fillRect(x, y, 2, 3);
         }
 
         for (const cs of this.sideStreets) {
             if (cs.y < viewTop - 200 || cs.y > viewBottom + 120) continue;
             for (let i = 0; i < 4; i++) {
                 const x = roadX + laneW * (i + 0.5);
-                glow(this.ctx, x, cs.y + 24, 64, 110, '#ff1334', 0.18);
-                reflect(this.ctx, x, cs.y - 24, 58, 130, 'red', 0.62);
+                glow(ctx, x, cs.y + 24, 64, 110, '#ff1334', 0.18);
+                reflect(ctx, x, cs.y - 24, 58, 130, 'red', 0.62);
             }
         }
+
+        for (const obj of this.envObjects) {
+            if (obj.y + obj.h + 120 <= viewTop || obj.y - 120 >= viewBottom) continue;
+            if (obj.type === 'strip_mall') this.paintStripMall(ctx, obj);
+            else if (obj.type === 'food_truck') paintFoodTruck(ctx, obj);
+            else if (obj.type === 'billboard') this.drawBillboard(ctx, obj);
+            else if (obj.type === 'utility_pole') this.drawUtilityPole(ctx, obj);
+        }
+        this.drawPowerLines(ctx, viewTop, viewBottom);
+        for (const lamp of this.streetlights) {
+            if (lamp.y > viewTop - 280 && lamp.y < viewBottom + 180) lightStreet(ctx, lamp);
+        }
+
+        if (this.finishLineY + 40 < viewTop || this.finishLineY - 300 > viewBottom) return;
+        // Checkerboard Finish Line Visuals
+        ctx.fillStyle = "#FFF";
+        const checkCount = 10;
+        const checkW = roadWidth / checkCount;
+        for (let i = 0; i < checkCount; i++) {
+            let color = (i % 2 === 0) ? "#FFF" : "#000";
+            ctx.fillStyle = color;
+            ctx.fillRect(roadX + (i * checkW), this.finishLineY, checkW, 20);
+            ctx.fillStyle = (color === "#FFF") ? "#000" : "#FFF";
+            ctx.fillRect(roadX + (i * checkW), this.finishLineY + 20, checkW, 20);
+        }
+
+        ctx.fillStyle = "#ddd";
+        ctx.fillRect(roadX - 20, this.finishLineY - 300, 20, 320);
+        ctx.fillRect(roadX + roadWidth, this.finishLineY - 300, 20, 320);
+        ctx.fillStyle = "#cc0000";
+        ctx.fillRect(roadX - 20, this.finishLineY - 300, roadWidth + 40, 60);
+
+        ctx.fillStyle = "white";
+        ctx.font = "bold 40px 'Segoe UI', sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("FINISH", this.canvas.width / 2, this.finishLineY - 255);
+    }
+
+    drawRace() {
+        // Keep the roadway readable on NOS. Reserve sudden jolts for impacts.
+        const impact = Math.max(this.driverSplat?.impactShake || 0, this.opponentBounce?.impactTap || 0);
+        const vibration = this.raceFinished ? 0 : this.speedBlurAmount;
+        const shakeX = impact ? (Math.random() * 2 - 1) * impact : 0;
+        const shakeY = impact ? (Math.random() * 2 - 1) * impact :
+            Math.sin(this.car1.visualTime * 46) * vibration * 0.9;
+
+        const cameraY = this.car1.y - (this.canvas.height * 0.72) - this.cameraLeadOffset + shakeY;
+        const viewTop = cameraY;
+        const viewBottom = cameraY + this.canvas.height;
+
+        this.ctx.save();
+        this.ctx.translate(shakeX, -cameraY);
+
+        const first = Math.floor(viewTop / TILE_HEIGHT);
+        for (let i = first; i * TILE_HEIGHT < viewBottom; i++) {
+            this.ctx.drawImage(this.roadTile(i), -TILE_MARGIN, i * TILE_HEIGHT);
+        }
+        // Prepare the next section before it reaches the screen.
+        if (viewTop - first * TILE_HEIGHT < 160) this.roadTile(first - 1);
 
         // Keep the lower lighting and upper deck in sync through the parallax shift.
         const offset = this.overpassY + this.overpassHeight / 2 - (viewTop + viewBottom) / 2;
@@ -2717,33 +2732,15 @@ class Game {
         const bridgeVisible = deckY + this.overpassHeight + 130 > viewTop && deckY - 130 < viewBottom;
         if (bridgeVisible) this.drawUnderpass(this.ctx, deckY);
 
-        // 9. Draw side landscape objects
-        for (const obj of this.envObjects) {
-            if (obj.y + obj.h + 120 > viewTop && obj.y - 120 < viewBottom) {
-                if (obj.type === 'strip_mall') {
-                    this.drawStripMall(this.ctx, obj);
-                } else if (obj.type === 'spectator_stand') {
-                    this.drawGrandstand(this.ctx, obj);
-                } else if (obj.type === 'billboard') {
-                    this.drawBillboard(this.ctx, obj);
-                } else if (obj.type === 'utility_pole') {
-                    this.drawUtilityPole(this.ctx, obj);
-                } else if (obj.type === 'tree_palm') {
-                    this.drawPalmTree(this.ctx, obj);
-                }
-            } else if (obj.layer) {
-                obj.layer = null; // Release cached storefronts and palms as they leave the viewport.
+        for (const palm of this.palms) {
+            if (palm.y + palm.h + 80 > viewTop && palm.y - 80 < viewBottom) {
+                this.drawPalmTree(this.ctx, palm);
+            } else if (palm.layer) {
+                palm.layer = null;
             }
         }
 
-        // 10. Draw power lines (culled to viewport)
-        this.drawPowerLines(this.ctx, viewTop, viewBottom);
-
-        for (const lamp of this.streetlights) {
-            if (lamp.y > viewTop - 280 && lamp.y < viewBottom + 180) lightStreet(this.ctx, lamp);
-        }
-
-        // 11. Draw Civilian Traffic Cars on W 49th Street (Everyday sedans, SUVs, pickups, minivans)
+        // Draw Civilian Traffic Cars on W 49th Street (Everyday sedans, SUVs, pickups, minivans)
         for (const tc of this.trafficCars) {
             if (tc.exploded) continue;
             if (tc.y + tc.h + 150 > viewTop && tc.y - 150 < viewBottom) {
@@ -2771,37 +2768,14 @@ class Game {
             }
         }
 
-        // 12. Draw Cross-Street Traffic Cars & Overhead Red Traffic Light Gantries!
+        // Draw Cross-Street Traffic Cars & Overhead Red Traffic Light Gantries!
         for (const cs of this.sideStreets) {
             if (cs.y + cs.h + 120 > viewTop && cs.y - 120 < viewBottom) {
                 this.drawTrafficSignalsAndCrossCars(this.ctx, cs);
             }
         }
 
-        // 13. Checkerboard Finish Line Visuals
-        this.ctx.fillStyle = "#FFF";
-        const checkCount = 10;
-        const checkW = roadWidth / checkCount;
-        for (let i = 0; i < checkCount; i++) {
-            let color = (i % 2 === 0) ? "#FFF" : "#000";
-            this.ctx.fillStyle = color;
-            this.ctx.fillRect(roadX + (i * checkW), this.finishLineY, checkW, 20);
-            this.ctx.fillStyle = (color === "#FFF") ? "#000" : "#FFF";
-            this.ctx.fillRect(roadX + (i * checkW), this.finishLineY + 20, checkW, 20);
-        }
-
-        this.ctx.fillStyle = "#ddd";
-        this.ctx.fillRect(roadX - 20, this.finishLineY - 300, 20, 320);
-        this.ctx.fillRect(roadX + roadWidth, this.finishLineY - 300, 20, 320);
-        this.ctx.fillStyle = "#cc0000";
-        this.ctx.fillRect(roadX - 20, this.finishLineY - 300, roadWidth + 40, 60);
-
-        this.ctx.fillStyle = "white";
-        this.ctx.font = "bold 40px 'Segoe UI', sans-serif";
-        this.ctx.textAlign = "center";
-        this.ctx.fillText("FINISH", this.canvas.width / 2, this.finishLineY - 255);
-
-        // 14. Draw NOS Motion Afterimage Trail behind Player Car
+        // Draw NOS Motion Afterimage Trail behind Player Car
         if (this.carTrailHistory.length > 0 && !this.car1.hasExploded) {
             for (let t = this.carTrailHistory.length - 1; t >= 0; t--) {
                 const ghost = this.carTrailHistory[t];
@@ -2812,7 +2786,7 @@ class Game {
             }
         }
 
-        // 15. Draw Race Cars & World Explosion Particles
+        // Draw Race Cars & World Explosion Particles
         this.car1.draw(this.ctx, viewTop, viewBottom);
         // Allow headlight throw ahead and the full exhaust trail behind the rival.
         if (this.car2.y < viewBottom + 260 && this.car2.y > viewTop - 420) {
@@ -2820,8 +2794,8 @@ class Game {
         }
         this.worldParticles.draw(this.ctx, viewTop, viewBottom);
 
-        // 16. Draw Highway Overpass Deck & Perspective-Enlarged Overhead Cars OVER the racers
-        if (bridgeVisible) this.drawOverpassDeck(this.ctx, deckY);
+        // Draw Highway Overpass Deck & Perspective-Enlarged Overhead Cars OVER the racers
+        if (bridgeVisible) this.drawOverpassDeck(this.ctx, deckY, viewTop, viewBottom);
 
         this.ctx.restore();
 
@@ -2830,7 +2804,7 @@ class Game {
 
         if (this.winner) return;
 
-        // 17. Draw High-Speed Motion Blur Streaks & Warp Tunnel Overlay
+        // Draw High-Speed Motion Blur Streaks & Warp Tunnel Overlay
         if (!this.raceFinished) {
             this.drawSpeedBlurOverlay(this.ctx);
             this.car1.drawHeatWarning(this.ctx, this.car1.y + this.car1.height - cameraY + shakeY);
@@ -2838,7 +2812,7 @@ class Game {
 
         // 18. Distance Indicator (UI Overlay)
         const distPixels = this.car1.y - this.finishLineY;
-        const distMeters = Math.max(0, Math.floor(distPixels / 20));
+        const distMeters = Math.max(0, Math.floor(distPixels / PIXELS_PER_METER));
 
         this.ctx.fillStyle = "#050919de";
         this.ctx.fillRect(28, 648, 186, 46);

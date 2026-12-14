@@ -164,6 +164,89 @@ function customer(ctx, x, y, shirt, hat) {
     box(ctx, hat, x - 4, y + 1, 8, 3, 1);
 }
 
+const trucks = [
+    { name: 'FRITAS', paint: '#dc2943', neon: '#ffad4a' },
+    { name: 'BATIDOS', paint: '#008b8b', neon: '#6effdc' },
+    { name: 'CHURROS', paint: '#b83467', neon: '#ff9eaf' },
+    { name: 'CAFECITO', paint: '#ab3720', neon: '#ffd776' }
+];
+
+// Mirror the parked truck across the street while keeping its sign readable.
+export function paintFoodTruck(ctx, lot) {
+    const { name, paint, neon } = trucks[lot.menuIndex % trucks.length];
+    const dir = lot.side === 'left' ? 1 : -1;
+    ctx.save();
+    ctx.translate(lot.x + (dir === 1 ? 0 : lot.w), lot.y);
+    ctx.scale(dir, 1);
+
+    // Concrete pull-off and tiled walkway to the curb.
+    box(ctx, '#172436', -14, -9, 216, 117, 7);
+    box(ctx, '#364052', -13, -8, 215, 111, 6);
+    for (let x = -12; x < 200; x += 24) box(ctx, '#202c4055', x, -7, 1, 109);
+    for (let y = 12; y < 103; y += 24) box(ctx, '#202c4055', -12, y, 214, 1);
+    box(ctx, '#d9ad5c', 3, 0, 177, 2);
+    box(ctx, '#090d1c95', 15, 14, 161, 57, 9);
+    for (const x of [22, 133, 149]) {
+        for (const y of [5, 54]) box(ctx, '#080e18', x, y, 14, 9, 3);
+    }
+
+    // Cab, chrome bumper, tinted windshield and twin pools of halogen light.
+    box(ctx, '#859eaf', 8, 16, 8, 37, 3);
+    box(ctx, paint, 11, 11, 46, 47, 9);
+    box(ctx, '#ffebcb', 14, 12, 33, 44, 8);
+    box(ctx, '#193047', 23, 14, 21, 40, 5);
+    box(ctx, '#5d899a', 25, 19, 3, 30, 2);
+    box(ctx, paint, 33, 17, 17, 34, 3);
+    box(ctx, '#ffe1ad', 35, 19, 2, 29);
+    for (const y of [18, 50]) {
+        glow(ctx, -3, y, 57, 25, '#ffc367', 0.55);
+        box(ctx, '#fff6d5', 10, y - 3, 4, 6, 1);
+    }
+
+    // Enamel roof, extractor grille and a backlit sign.
+    box(ctx, '#182135', 49, 6, 121, 57, 5);
+    box(ctx, paint, 51, 7, 117, 53, 4);
+    box(ctx, '#fff2ce', 52, 8, 115, 3, 2);
+    box(ctx, '#0d172b', 56, 13, 87, 28, 4);
+    box(ctx, '#b4c3cc', 147, 14, 15, 25, 2);
+    for (let y = 17; y < 38; y += 4) box(ctx, '#384858', 149, y, 11, 2);
+    glow(ctx, 99, 27, 76, 44, neon, 0.32);
+    ctx.save();
+    ctx.translate(99, 0);
+    ctx.scale(dir, 1);
+    lettering(ctx, name, 'italic 23px Impact, sans-serif', neon, 0, 36, 79);
+    lettering(ctx, name, 'italic 23px Impact, sans-serif', '#fff8df', 0, 34, 79);
+    ctx.restore();
+
+    // Striped awning, serving counter, condiment bottles and a chalkboard menu.
+    glow(ctx, 111, 69, 99, 50, '#ffac52', 0.65);
+    box(ctx, '#311a22', 62, 48, 92, 16, 2);
+    box(ctx, '#fff2bb', 61, 62, 94, 5, 1);
+    for (let i = 0; i < 13; i++) {
+        const x = 56 + i * 8;
+        box(ctx, i % 2 ? '#ffefd1' : paint, x, 44, 8, 12, [0, 0, 3, 3]);
+        box(ctx, '#48172a44', x, 51, 8, 5, [0, 0, 3, 3]);
+    }
+    for (const [x, color] of [[69, '#ffbe25'], [74, '#ff3437'], [139, '#fff5d5']]) {
+        box(ctx, color, x, 58, 4, 6, 1);
+    }
+    box(ctx, '#c58951', 164, 70, 18, 24, 2);
+    box(ctx, '#17222b', 166, 72, 14, 20);
+    for (let y = 75; y < 90; y += 4) box(ctx, y === 75 ? neon : '#ead7b5', 168, y, 10, 1.5);
+    // One customer reaches for a takeout bag while the next waits with a drink.
+    box(ctx, '#be7f45', 96, 59, 10, 9, 1);
+    box(ctx, '#f6c379', 95, 59, 12, 3, 1);
+    box(ctx, '#e09f6a', 99, 66, 5, 12, 2);
+    box(ctx, '#e09f6a', 83, 71, 4, 9, 2);
+    customer(ctx, 94, 78, '#4776bb', '#251725');
+    box(ctx, '#4e8bdd', 90, 70, 8, 3, 2);
+    box(ctx, '#ac704c', 129, 75, 5, 12, 2);
+    box(ctx, '#f5efdc', 128, 72, 7, 6, 2);
+    box(ctx, paint, 128, 74, 7, 2);
+    customer(ctx, 122, 85, '#ffb43e', '#54252a');
+    ctx.restore();
+}
+
 function ventanita(ctx, x, y, trim) {
     // Sandstone patio, little cafecito cups and a four-player domino table.
     box(ctx, '#06112588', x - 52, y - 48, 110, 107, 6);

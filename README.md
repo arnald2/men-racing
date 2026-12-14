@@ -24,14 +24,14 @@ Then open `http://localhost:8000` in your browser.
 - **Driver selection** — Click a driver or cycle through the lineup with the arrow keys or WASD. Click Start Race or press Enter.
 - **R / music button** — Play or pause “El especulador” by algoandamal. Each page load starts silent. The game fetches the MP3 only when you turn music on, then loops it at 25% volume through races and rematches.
 - **Arrow Keys / WASD**: Drive, brake, and weave between lanes
-- **Shift** — Hold to fire NOS. Release to cool the engine.
+- **Shift** — Hold to fire NOS. Release to cool the engine. You can boost throughout the race.
 - **Enter**: Start race / rematch
 - **M / Esc**: Return to driver selection menu
 
 ## Game Features
 
 - **Heat warning** — A gauge appears behind your car at 45% heat. The hood glows and the car starts shaking above 60%. At 75% the red warning tells you to release Shift. At 100% the engine blows. Reduced motion turns off the heat shake.
-- **Rival drivers** — The rival looks ahead for gaps in traffic, covers your lane when you close in, and saves NOS for the final stretch. Both drivers share the same physics, finite fuel, and heat limits.
+- **Rival drivers** — The rival looks ahead for gaps in traffic, covers your lane when you close in, and times its NOS bursts around engine heat. Both drivers share the same physics and heat limits.
 - **Custom Canvas Effects**: Particle flames, speed blur, and animated driver reactions.
 - **Night racing** — Steerable headlights, reflections on wet asphalt, neon storefronts and moving shadows under streetlights.
 - **W 49th St / NW 103rd St** — Look for Hialeah landmarks, café patios and domino tables. The Palmetto cutaway shows all four lanes, with bright red reflections behind traffic in the shadow and cars stopped at red lights.

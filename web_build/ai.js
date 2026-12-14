@@ -4,6 +4,8 @@ import { PHYSICS_STEP as STEP, nextSpeed, nextLateralSpeed } from './motion.js?v
 const DECISION_TICKS = 5;
 const REACTION = STEP * DECISION_TICKS;
 const SPRINT_DISTANCE = 1200;
+// Wait for the previous burst to wear off near cruising speed (~250 px/s).
+const BURST_START_SPEED = 255;
 const HORIZON = DECISION_TICKS * 16; // Look ahead 1.33 seconds at 60 physics ticks per second.
 const WITH_BOOST = ['boost', 'drive', 'brake'];
 const WITHOUT_BOOST = ['drive', 'brake'];
@@ -41,17 +43,13 @@ export class AIController {
 
     wantsBoost(player) {
         const car = this.car;
-        if (car.rocketFuel <= 0 || car.temperature >= 90 || car.blocked) return false;
-        const remaining = car.y - car.game.finishLineY;
-        if (remaining < SPRINT_DISTANCE) return true;
+        if (car.blocked || car.temperature >= 90) return false;
+        if (car.y - car.game.finishLineY < SPRINT_DISTANCE) return true;
 
-        // Short bursts preserve speed and leave fuel and cooling time for the finish.
-        const pace = 4 + 96 * remaining / (car.game.startY - car.game.finishLineY);
+        // Use distinct bursts. Keep a little extra heat in reserve when leading.
+        if (car.isBoosting) return car.getSpeed() < this.burstSpeed && car.temperature < 78;
         const chasing = !player.hasExploded && player.y < car.y;
-        const budget = car.rocketFuel - pace + (chasing ? 3 : 0);
-        return car.isBoosting
-            ? car.getSpeed() < this.burstSpeed && budget > -9 && car.temperature < 78
-            : car.getSpeed() < 395 && budget >= -0.5 && car.temperature < 54;
+        return car.getSpeed() < BURST_START_SPEED && car.temperature < (chasing ? 44 : 30);
     }
 
     tryPass(player) {
@@ -149,8 +147,7 @@ export class AIController {
         for (let i = 0; i < HORIZON; i++) {
             const elapsed = i * STEP;
             const brake = mode === 'brake' && elapsed < 1 / 3;
-            if (car.rocketFuel <= elapsed * car.rocketConsumption ||
-                car.temperature + elapsed * car.heatBuildupRate >= (sprint ? 90 : 78) ||
+            if (car.temperature + elapsed * car.heatBuildupRate >= (sprint ? 90 : 78) ||
                 (!sprint && speed >= this.burstSpeed)) boost = false;
             speed = nextSpeed(car, speed, STEP, !brake, brake, boost);
             y -= speed * STEP;

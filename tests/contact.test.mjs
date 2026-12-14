@@ -78,7 +78,6 @@ test('Finished and wrecked cars no longer block racers', () => {
 test('A blocked AI waits, avoids the curb and traffic, then steers for the open side', () => {
     const rival = car(476, 582);
     rival.getSpeed = () => 0;
-    rival.rocketFuel = 100;
     rival.temperature = 0;
     rival.game = {
         car1: car(476, 500), roadX: 470, roadWidth: 340, finishLineY: -12000,

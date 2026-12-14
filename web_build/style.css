@@ -101,16 +101,16 @@ h2 {
 }
 .bar-bg {
     height: 9px;
-    background: #28334b;
+    background: linear-gradient(90deg, #ffce5c, #ff385e 95%);
     overflow: hidden;
     transform: skew(-12deg);
 }
-.bar-fill {
+.bar-bg.hot { outline: 2px solid #ff385e; }
+.heat-cover {
     height: 100%;
-    transition: width 0.1s;
+    background: #28334b;
+    will-change: transform;
 }
-.fuel { background: linear-gradient(90deg, #148aff, #5cffff); }
-.temp { background: linear-gradient(90deg, #ffce5c, #ff385e 95%); background-size: 152px; }
 #controls-panel {
     margin-top: 14px;
     padding-top: 9px;

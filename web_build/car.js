@@ -9,6 +9,25 @@ const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 const HEAT_VISIBLE = 45;
 const HEAT_CRITICAL = 75;
 
+// The palette and body styles are fixed. Render their paintwork at 2x once
+// so enlarged menu and overpass cars can use the same art as the racers.
+const bodySprites = new Map();
+function drawBody(ctx, width, height, color, style, paint) {
+    const key = style + ':' + color;
+    let sprite = bodySprites.get(key);
+    if (!sprite) {
+        sprite = document.createElement('canvas');
+        sprite.width = (width + 8) * 2;
+        sprite.height = (height + 8) * 2;
+        const brush = sprite.getContext('2d');
+        brush.scale(2, 2);
+        brush.translate(4, 4);
+        paint(brush, color, style, width, height);
+        bodySprites.set(key, sprite);
+    }
+    ctx.drawImage(sprite, -4, -4, width + 8, height + 8);
+}
+
 // Helper to manipulate hex colors for realistic metallic paint gradients
 function adjustColor(hex, amount) {
     let c = hex.replace('#', '');
@@ -56,14 +75,7 @@ export class Car {
         this.steerPower = 1800.0;
         this.maxSteerSpeed = 290.0;
 
-        // Fuel & Boost (Finite tank - does NOT recharge)
         this.rocketBoostPower = 1250.0;
-        this.rocketFuel = 100.0;
-        this.maxRocketFuel = 100.0;
-        this.driveFuelConsumption = 0.45; // Slow drain while driving (Up Arrow / W)
-        this.rocketConsumption = 13.5;    // Fast drain while boosting (Shift)
-        this.outOfFuelTriggered = false;
-        this.wantsBoostEmpty = false;
 
         // Temperature
         this.temperature = 0.0;
@@ -143,39 +155,9 @@ export class Car {
             if (Input.isPressed('arrowright') || Input.isPressed('d')) steerInput += 1;
         }
 
-        // Finite Fuel Tank & NOS Boost Logic (Fuel does NOT recharge!)
-        let isBoosting = false;
-        this.wantsBoostEmpty = false;
-
-        if (isAccelerating && this.rocketFuel > 0) {
-            this.rocketFuel = Math.max(0, this.rocketFuel - this.driveFuelConsumption * dt);
-        }
-
-        if (wantsBoost && !isBraking) {
-            if (this.rocketFuel > 0) {
-                isBoosting = true;
-                this.rocketFuel = Math.max(0, this.rocketFuel - this.rocketConsumption * dt);
-
-                // Heat up engine while firing NOS
-                this.temperature += this.heatBuildupRate * dt;
-            } else {
-                // Trying to boost with an empty tank
-                this.wantsBoostEmpty = true;
-                this.temperature -= this.coolingRate * dt;
-                if (Math.random() < 0.25) {
-                    this.emitExhaustSputter();
-                }
-            }
-        } else {
-            // Cool down engine when not boosting (fuel does NOT recharge)
-            this.temperature -= this.coolingRate * dt;
-        }
-
-        // Trigger sputter puff the moment the tank runs dry
-        if (this.rocketFuel <= 0 && !this.outOfFuelTriggered) {
-            this.outOfFuelTriggered = true;
-            this.emitExhaustSputter();
-        }
+        // NOS is always available. Let off the button or brake to cool down.
+        const isBoosting = wantsBoost && !isBraking;
+        this.temperature += (isBoosting ? this.heatBuildupRate : -this.coolingRate) * dt;
 
         this.isAccelerating = isAccelerating;
         this.isBraking = isBraking;
@@ -321,30 +303,6 @@ export class Car {
         }
     }
 
-    emitExhaustSputter() {
-        const leftNozzleX = this.x + this.width * 0.34;
-        const rightNozzleX = this.x + this.width * 0.66;
-        const nozzleY = this.y + this.height + 2;
-        for (const nx of [leftNozzleX, rightNozzleX]) {
-            this.particles.emit(
-                nx,
-                nozzleY,
-                2,
-                {
-                    color: '#636e72',
-                    angleMin: Math.PI * 0.4,
-                    angleMax: Math.PI * 0.6,
-                    speedMin: 40,
-                    speedMax: 90,
-                    sizeMin: 2.5,
-                    sizeMax: 5.0,
-                    lifeMin: 0.25,
-                    lifeMax: 0.45
-                }
-            );
-        }
-    }
-
     drawAfterimage(ctx, pose) {
         // A single unlit silhouette per car, pitched and steered at each recorded pose.
         if (!this.afterimage) {
@@ -392,16 +350,6 @@ export class Car {
             light: carLight(this, this.game.streetlights),
             lightsOn: true
         });
-
-        // Floating indicator when out of NOS fuel
-        if (this.rocketFuel <= 0 && this.game.raceStarted && !this.hasFinished) {
-            ctx.save();
-            ctx.font = "bold 11px monospace";
-            ctx.textAlign = "center";
-            ctx.fillStyle = this.wantsBoostEmpty ? "#ff4757" : "rgba(255, 165, 2, 0.85)";
-            ctx.fillText("NO NOS!", this.x + this.width / 2, this.y - 12);
-            ctx.restore();
-        }
     }
 
     drawHeatWarning(ctx, rearY) {
@@ -706,37 +654,22 @@ export class Car {
         }
 
         // =========================================================================
-        // 4. FRONT CARBON SPLITTER & REAR DIFFUSER + EXHAUST NOZZLES
-        // =========================================================================
-        ctx.fillStyle = "#181c22";
-        roundedRectPath(ctx, 4, 0, W - 8, 6, 2.5);
-        ctx.fill();
-        ctx.strokeStyle = adjustColor(color, 50);
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(6, 1);
-        ctx.lineTo(W - 6, 1);
-        ctx.stroke();
+        drawBody(ctx, W, H, color, isTraffic ? 'plain' : 'racer', Car.paintBody);
 
-        // Splitter tie rods
-        ctx.strokeStyle = "#cbd5e1";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(14, 0.5);
-        ctx.lineTo(14, 3.5);
-        ctx.moveTo(W - 14, 0.5);
-        ctx.lineTo(W - 14, 3.5);
-        ctx.stroke();
-
-        // Rear Carbon Diffuser
-        ctx.fillStyle = "#161920";
-        roundedRectPath(ctx, 5, H - 6, W - 10, 6.5, 2);
-        ctx.fill();
-
-        // Diffuser aero strakes
-        ctx.fillStyle = "#475569";
-        for (const fx of [9, 19, W - 20, W - 10]) {
-            ctx.fillRect(fx, H - 4, 1.2, 4.5);
+        // Light the spaces between the hood vents and rear engine louvers.
+        if (!isTraffic && heatRatio > 0.05) {
+            const pulse = 0.75 + 0.25 * Math.sin(visualTime * 18);
+            ctx.fillStyle = `rgba(255, ${Math.floor(120 * (1 - dangerRatio))}, 0, ${heatRatio * pulse})`;
+            for (let y = 11.5; y < 19; y += 2.2) {
+                ctx.fillRect(12, y, 5.5, 1.3);
+                ctx.fillRect(W - 17.5, y, 5.5, 1.3);
+            }
+        }
+        if (!isTraffic && (isBoosting || heatRatio > 0.1)) {
+            ctx.fillStyle = isBoosting
+                ? "rgba(56, 189, 248, 0.9)"
+                : `rgba(255, ${Math.floor(100 * (1 - dangerRatio))}, 20, ${Math.min(1, heatRatio * 1.2)})`;
+            for (let y = 56.3; y < 66; y += 2.8) ctx.fillRect(W / 2 - 2.2, y, 4.4, 1.5);
         }
 
         // Dual Titanium Rocket / Exhaust Nozzles
@@ -783,6 +716,100 @@ export class Car {
         }
 
         // =========================================================================
+        if (light) {
+            ctx.save();
+            roundedRectPath(ctx, 2, 2, W - 4, H - 6, 9);
+            ctx.clip();
+            const highlightY = H / 2 - light.dy * 0.48;
+            const nearEdge = light.dx > 0 ? 3 : W - 3;
+            glow(ctx, nearEdge, highlightY, 46, 42, light.color, light.strength * 0.56);
+            glow(ctx, nearEdge, highlightY, 58, 5, light.color, light.strength * 0.7);
+            ctx.restore();
+        }
+
+        if (lightsOn) {
+            for (const tx of [9, W - 9]) {
+                glow(ctx, tx, 5, 18, 22, '#84dfff', 0.72);
+                glow(ctx, tx, 5, 23, 2, '#bbfaff', 0.87);
+                glow(ctx, tx, 77, 17, 14, '#ff173b', isBraking ? 1 : 0.6);
+            }
+            ctx.fillStyle = isBraking ? "rgba(255, 23, 68, 0.42)" : "rgba(255, 23, 68, 0.22)";
+            roundedRectPath(ctx, 3.5, 75.0, 14.0, 5.2, 2.5);
+            ctx.fill();
+            roundedRectPath(ctx, W - 17.5, 75.0, 14.0, 5.2, 2.5);
+            ctx.fill();
+        }
+
+        const tailGlowColor = isBrakingOrIdle ? "#ff1744" : "#d50000";
+        ctx.fillStyle = tailGlowColor;
+        roundedRectPath(ctx, 5.0, 76.5, 11.0, 2.4, 1.0);
+        ctx.fill();
+        roundedRectPath(ctx, W - 16.0, 76.5, 11.0, 2.4, 1.0);
+        ctx.fill();
+        ctx.fillRect(16.0, 77.2, W - 32.0, 1.0);
+
+        ctx.fillStyle = isBraking ? "#ffffff" : (isBrakingOrIdle ? "#ffebee" : "#ff8a80");
+        ctx.fillRect(6.2, 77.0, 8.5, 1.2);
+        ctx.fillRect(W - 14.7, 77.0, 8.5, 1.2);
+
+        // =========================================================================
+        // 11. OVERHEAT THERMAL DANGER SHIMMER
+        // =========================================================================
+        if (temperature >= HEAT_VISIBLE) {
+            const intensity = (0.28 + heatRatio * 0.72) *
+                (reducedMotion?.matches ? 1 : 0.9 + Math.sin(visualTime * 12) * 0.1);
+            const tint = temperature >= HEAT_CRITICAL ? '#ff1425' : '#ff690c';
+            glow(ctx, W / 2, 14, 50, 40, tint, intensity);
+            for (const x of [2, W - 2]) {
+                glow(ctx, x, 23, 22, 51, tint, intensity * 0.8);
+            }
+            if (dangerRatio > 0) {
+                ctx.strokeStyle = `rgba(255, 60, 18, ${intensity})`;
+                ctx.lineWidth = 2.5;
+                roundedRectPath(ctx, -2, -1, W + 4, H + 2, 8);
+                ctx.stroke();
+            }
+        }
+
+        ctx.restore(); // End wheelie pitch transform
+        ctx.restore(); // End car transform
+    }
+
+    static paintBody(ctx, color, style, W, H) {
+        const isTraffic = style === 'plain';
+        // 4. FRONT CARBON SPLITTER & REAR DIFFUSER + EXHAUST NOZZLES
+        // =========================================================================
+        ctx.fillStyle = "#181c22";
+        roundedRectPath(ctx, 4, 0, W - 8, 6, 2.5);
+        ctx.fill();
+        ctx.strokeStyle = adjustColor(color, 50);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(6, 1);
+        ctx.lineTo(W - 6, 1);
+        ctx.stroke();
+
+        // Splitter tie rods
+        ctx.strokeStyle = "#cbd5e1";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(14, 0.5);
+        ctx.lineTo(14, 3.5);
+        ctx.moveTo(W - 14, 0.5);
+        ctx.lineTo(W - 14, 3.5);
+        ctx.stroke();
+
+        // Rear Carbon Diffuser
+        ctx.fillStyle = "#161920";
+        roundedRectPath(ctx, 5, H - 6, W - 10, 6.5, 2);
+        ctx.fill();
+
+        // Diffuser aero strakes
+        ctx.fillStyle = "#475569";
+        for (const fx of [9, 19, W - 20, W - 10]) {
+            ctx.fillRect(fx, H - 4, 1.2, 4.5);
+        }
+
         // 5. CONTOURED AERODYNAMIC CAR CHASSIS / BODY SHELL
         // =========================================================================
         ctx.fillStyle = "#181b22";
@@ -863,12 +890,6 @@ export class Car {
                 ctx.fillStyle = "#11161f";
                 roundedRectPath(ctx, v.vx, v.vy, v.vw, v.vh, 1.5);
                 ctx.fill();
-
-                if (heatRatio > 0.05) {
-                    const pulse = 0.75 + 0.25 * Math.sin(visualTime * 18);
-                    ctx.fillStyle = `rgba(255, ${Math.floor(120 * (1 - dangerRatio))}, 0, ${heatRatio * pulse})`;
-                    ctx.fill();
-                }
 
                 ctx.strokeStyle = "#334155";
                 ctx.lineWidth = 0.9;
@@ -985,14 +1006,6 @@ export class Car {
             ctx.fillRect(16.5, 56.5, 4.0, 9.0);
             ctx.fillRect(W - 20.5, 56.5, 4.0, 9.0);
 
-            if (isBoosting || heatRatio > 0.1) {
-                const coreColor = isBoosting
-                    ? "rgba(56, 189, 248, 0.9)"
-                    : `rgba(255, ${Math.floor(100 * (1 - dangerRatio))}, 20, ${Math.min(1, heatRatio * 1.2)})`;
-                ctx.fillStyle = coreColor;
-                ctx.fillRect(W / 2 - 2.2, 56.0, 4.4, 10.0);
-            }
-
             ctx.fillStyle = "#161d2a";
             for (let ly = 55.0; ly <= 66.5; ly += 2.8) {
                 ctx.fillRect(9.5, ly, W - 19.0, 1.3);
@@ -1049,17 +1062,6 @@ export class Car {
         }
 
         // =========================================================================
-        if (light) {
-            ctx.save();
-            roundedRectPath(ctx, 2, 2, W - 4, H - 6, 9);
-            ctx.clip();
-            const highlightY = H / 2 - light.dy * 0.48;
-            const nearEdge = light.dx > 0 ? 3 : W - 3;
-            glow(ctx, nearEdge, highlightY, 46, 42, light.color, light.strength * 0.56);
-            glow(ctx, nearEdge, highlightY, 58, 5, light.color, light.strength * 0.7);
-            ctx.restore();
-        }
-
         // 10. HEADLIGHT & TAILLIGHT ASSEMBLIES ON BODY
         // =========================================================================
         ctx.fillStyle = "#090d16";
@@ -1100,53 +1102,6 @@ export class Car {
         ctx.fillStyle = "#090b10";
         roundedRectPath(ctx, 4.5, 76.2, W - 9.0, 3.0, 1.2);
         ctx.fill();
-
-        if (lightsOn) {
-            for (const tx of [9, W - 9]) {
-                glow(ctx, tx, 5, 18, 22, '#84dfff', 0.72);
-                glow(ctx, tx, 5, 23, 2, '#bbfaff', 0.87);
-                glow(ctx, tx, 77, 17, 14, '#ff173b', isBraking ? 1 : 0.6);
-            }
-            ctx.fillStyle = isBraking ? "rgba(255, 23, 68, 0.42)" : "rgba(255, 23, 68, 0.22)";
-            roundedRectPath(ctx, 3.5, 75.0, 14.0, 5.2, 2.5);
-            ctx.fill();
-            roundedRectPath(ctx, W - 17.5, 75.0, 14.0, 5.2, 2.5);
-            ctx.fill();
-        }
-
-        const tailGlowColor = isBrakingOrIdle ? "#ff1744" : "#d50000";
-        ctx.fillStyle = tailGlowColor;
-        roundedRectPath(ctx, 5.0, 76.5, 11.0, 2.4, 1.0);
-        ctx.fill();
-        roundedRectPath(ctx, W - 16.0, 76.5, 11.0, 2.4, 1.0);
-        ctx.fill();
-        ctx.fillRect(16.0, 77.2, W - 32.0, 1.0);
-
-        ctx.fillStyle = isBraking ? "#ffffff" : (isBrakingOrIdle ? "#ffebee" : "#ff8a80");
-        ctx.fillRect(6.2, 77.0, 8.5, 1.2);
-        ctx.fillRect(W - 14.7, 77.0, 8.5, 1.2);
-
-        // =========================================================================
-        // 11. OVERHEAT THERMAL DANGER SHIMMER
-        // =========================================================================
-        if (temperature >= HEAT_VISIBLE) {
-            const intensity = (0.28 + heatRatio * 0.72) *
-                (reducedMotion?.matches ? 1 : 0.9 + Math.sin(visualTime * 12) * 0.1);
-            const tint = temperature >= HEAT_CRITICAL ? '#ff1425' : '#ff690c';
-            glow(ctx, W / 2, 14, 50, 40, tint, intensity);
-            for (const x of [2, W - 2]) {
-                glow(ctx, x, 23, 22, 51, tint, intensity * 0.8);
-            }
-            if (dangerRatio > 0) {
-                ctx.strokeStyle = `rgba(255, 60, 18, ${intensity})`;
-                ctx.lineWidth = 2.5;
-                roundedRectPath(ctx, -2, -1, W + 4, H + 2, 8);
-                ctx.stroke();
-            }
-        }
-
-        ctx.restore(); // End wheelie pitch transform
-        ctx.restore(); // End car transform
     }
 
     static drawCivilianCar(ctx, opts) {
@@ -1211,22 +1166,47 @@ export class Car {
             { tx: -1.8, ty: 54, tw: 4.0, th: 14 },
             { tx: W - 2.2, ty: 54, tw: 4.0, th: 14 }
         ];
+        const offset = ((wheelPhase % 4) + 4) % 4;
         for (const t of tireSpecs) {
-            ctx.save();
             roundedRectPath(ctx, t.tx, t.ty, t.tw, t.th, 1.5);
             ctx.fillStyle = "#16181d";
             ctx.fill();
-            ctx.clip();
-
-            const step = 4.0;
-            const offset = ((wheelPhase % step) + step) % step;
             ctx.fillStyle = "#374151";
-            for (let gy = t.ty - step + offset; gy < t.ty + t.th; gy += step) {
+            for (let gy = t.ty + offset; gy < t.ty + t.th - 1.2; gy += 4) {
                 ctx.fillRect(t.tx + 0.5, gy, t.tw - 1.0, 1.2);
             }
-            ctx.restore();
         }
 
+        drawBody(ctx, W, H, color, bodyType, Car.paintCivilianBody);
+
+        // 6. Plain Halogen Headlights & Standard Red Taillights
+        // Warm yellowish-white halogen headlights (dim glass when parked with lights off)
+        ctx.fillStyle = lightsOn ? "#fef08a" : "#cbd5e1";
+        ctx.fillRect(4.5, 3.2, 7.0, 2.5);
+        ctx.fillRect(W - 11.5, 3.2, 7.0, 2.5);
+
+        // Front radiator grille bar
+        ctx.fillStyle = "#1e272e";
+        ctx.fillRect(13.0, 3.4, W - 26.0, 2.2);
+
+        if (lightsOn) {
+            for (const tx of [8, W - 8]) {
+                glow(ctx, tx, 4, 15, 16, '#ffd889', 0.65);
+                glow(ctx, tx, H - 2, 15, 16, '#ff2635', 0.47);
+            }
+        }
+        // Standard red corner taillights + amber turn signal tips
+        ctx.fillStyle = lightsOn ? "#e11d48" : "#7f1d1d";
+        ctx.fillRect(4.5, H - 5.2, 8.0, 2.4);
+        ctx.fillRect(W - 12.5, H - 5.2, 8.0, 2.4);
+        ctx.fillStyle = lightsOn ? "#f39c12" : "#92400e";
+        ctx.fillRect(4.5, H - 5.2, 2.2, 2.4);
+        ctx.fillRect(W - 6.7, H - 5.2, 2.2, 2.4);
+
+        ctx.restore();
+    }
+
+    static paintCivilianBody(ctx, color, bodyType, W, H) {
         // 4. Boxy Everyday Chassis & Plastic Bumpers
         // Dark grey plastic front & rear bumper trim
         ctx.fillStyle = "#2d3436";
@@ -1360,32 +1340,6 @@ export class Car {
             ctx.lineWidth = 0.8;
             ctx.strokeRect(7.5, 64, W - 15, 11);
         }
-
-        // 6. Plain Halogen Headlights & Standard Red Taillights
-        // Warm yellowish-white halogen headlights (dim glass when parked with lights off)
-        ctx.fillStyle = lightsOn ? "#fef08a" : "#cbd5e1";
-        ctx.fillRect(4.5, 3.2, 7.0, 2.5);
-        ctx.fillRect(W - 11.5, 3.2, 7.0, 2.5);
-
-        // Front radiator grille bar
-        ctx.fillStyle = "#1e272e";
-        ctx.fillRect(13.0, 3.4, W - 26.0, 2.2);
-
-        if (lightsOn) {
-            for (const tx of [8, W - 8]) {
-                glow(ctx, tx, 4, 15, 16, '#ffd889', 0.65);
-                glow(ctx, tx, H - 2, 15, 16, '#ff2635', 0.47);
-            }
-        }
-        // Standard red corner taillights + amber turn signal tips
-        ctx.fillStyle = lightsOn ? "#e11d48" : "#7f1d1d";
-        ctx.fillRect(4.5, H - 5.2, 8.0, 2.4);
-        ctx.fillRect(W - 12.5, H - 5.2, 8.0, 2.4);
-        ctx.fillStyle = lightsOn ? "#f39c12" : "#92400e";
-        ctx.fillRect(4.5, H - 5.2, 2.2, 2.4);
-        ctx.fillRect(W - 6.7, H - 5.2, 2.2, 2.4);
-
-        ctx.restore();
     }
 
     explode(reason = "OVERHEAT") {

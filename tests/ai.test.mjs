@@ -13,7 +13,7 @@ function setup() {
         game, x: 660.5, y: 600, width: 44, height: 82, velocity: { x: 0, y: -400 },
         maxSpeed: 520, boostMaxSpeed: 880, baseAcceleration: 460, brakeDeceleration: 780,
         maxSteerSpeed: 290, steerPower: 1800, rocketBoostPower: 1250,
-        temperature: 0, heatBuildupRate: 50, rocketFuel: 0, rocketConsumption: 13.5,
+        temperature: 0, heatBuildupRate: 50,
         getSpeed() { return -this.velocity.y; }
     };
     const ai = new AIController(car);
@@ -78,20 +78,40 @@ test('The rival pulls out before catching a slower player', () => {
     assert.ok(Math.abs(ai.targetX - player.x) >= player.width);
 });
 
-test('NOS use respects fuel, heat and an actual block even in the final sprint', () => {
+test('The rival lets each NOS burst wear off and saves heat for a chase', () => {
+    const { ai, car, player } = setup();
+    car.velocity.y = -250;
+    ai.makeDecision();
+    assert.equal(car.aiBoost, true);
+    car.isBoosting = true;
+    car.velocity.y = -700;
+    ai.makeDecision();
+    assert.equal(car.aiBoost, false);
+
+    car.isBoosting = false;
+    car.velocity.y = -330;
+    ai.makeDecision();
+    assert.equal(car.aiBoost, false);
+    car.velocity.y = -250;
+    car.temperature = 38;
+    ai.makeDecision();
+    assert.equal(car.aiBoost, false);
+    player.y = car.y - 200;
+    ai.makeDecision();
+    assert.equal(car.aiBoost, true);
+});
+
+test('NOS use respects heat and an actual block even in the final sprint', () => {
     const { ai, car, game } = setup();
     car.y = game.finishLineY + 900;
-    car.rocketFuel = 15;
     ai.makeDecision();
     assert.equal(car.aiBoost, true);
     car.temperature = 91;
     ai.makeDecision();
     assert.equal(car.aiBoost, false);
     car.temperature = 0;
-    car.rocketFuel = 0;
     ai.makeDecision();
-    assert.equal(car.aiBoost, false);
-    car.rocketFuel = 15;
+    assert.equal(car.aiBoost, true);
     car.blocked = true;
     ai.makeDecision();
     assert.equal(car.aiBoost, false);

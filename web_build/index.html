@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Meng Racing</title>
     <link rel="preload" as="image" href="hialeah.webp">
-    <link rel="stylesheet" href="style.css?v=8">
+    <link rel="stylesheet" href="style.css?v=14">
 </head>
 <body>
     <div id="game-container">
@@ -16,12 +16,8 @@
                 <h2>PLAYER 1</h2>
                 <div class="stat-row"><span id="p1-speed">0</span> MPH</div>
                 <div class="bar-container">
-                    <label>FUEL</label>
-                    <div class="bar-bg"><div id="p1-fuel" class="bar-fill fuel"></div></div>
-                </div>
-                <div class="bar-container">
                     <label>TEMP</label>
-                    <div class="bar-bg"><div id="p1-temp" class="bar-fill temp"></div></div>
+                    <div class="bar-bg"><div id="p1-temp" class="heat-cover"></div></div>
                 </div>
                 <div id="controls-panel">
                     <div><span class="key">↑</span> GAS &nbsp; <span class="key">↓</span> BRAKE</div>
@@ -35,12 +31,8 @@
                 <h2>COMPUTER</h2>
                 <div class="stat-row"><span id="p2-speed">0</span> MPH</div>
                 <div class="bar-container">
-                    <label>FUEL</label>
-                    <div class="bar-bg"><div id="p2-fuel" class="bar-fill fuel"></div></div>
-                </div>
-                <div class="bar-container">
                     <label>TEMP</label>
-                    <div class="bar-bg"><div id="p2-temp" class="bar-fill temp"></div></div>
+                    <div class="bar-bg"><div id="p2-temp" class="heat-cover"></div></div>
                 </div>
             </div>
 
@@ -56,6 +48,6 @@
             <span aria-live="polite">Music off</span><kbd>R</kbd>
         </button>
     </div>
-    <script type="module" src="main.js?v=11"></script>
+    <script type="module" src="main.js?v=14"></script>
 </body>
 </html>
