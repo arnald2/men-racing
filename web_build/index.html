@@ -6,7 +6,7 @@
     <title>Meng Racing</title>
     <link rel="icon" type="image/svg+xml" href="rocket.svg">
     <link rel="preload" as="image" href="hialeah.webp">
-    <link rel="stylesheet" href="style.css?v=18">
+    <link rel="stylesheet" href="style.css?v=23">
 </head>
 <body>
     <div id="game-container">
@@ -49,6 +49,23 @@
             <span aria-live="polite">Music off</span><kbd>R</kbd>
         </button>
     </div>
-    <script type="module" src="main.js?v=22"></script>
+    <main id="local-launch" hidden>
+        <h1>MENG <span>RACING</span></h1>
+        <p>This game runs through a local web server.</p>
+        <a href="http://127.0.0.1:8173/">Play Meng Racing</a>
+        <details>
+            <summary>Server offline?</summary>
+            <p>In Terminal, open the project folder and run</p>
+            <code>python3 -m http.server 8173 --bind 127.0.0.1 --directory web_build</code>
+        </details>
+    </main>
+    <script>
+        // Browsers can block external modules when index.html is opened from disk.
+        if (location.protocol === 'file:') {
+            document.getElementById('game-container').hidden = true;
+            document.getElementById('local-launch').hidden = false;
+        }
+    </script>
+    <script type="module" src="main.js?v=23"></script>
 </body>
 </html>

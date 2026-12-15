@@ -3002,4 +3002,9 @@ window.onload = () => {
     fitGameToViewport();
     window.addEventListener('resize', fitGameToViewport);
     const game = new Game();
+    // Some browsers allow the modules to load directly from disk.
+    if (location.protocol === 'file:') {
+        document.getElementById('local-launch').hidden = true;
+        document.getElementById('game-container').hidden = false;
+    }
 };

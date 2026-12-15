@@ -14,10 +14,10 @@ Deployed to GitHub Pages: `https://arnald2.github.io/meng-racing/`
 Because the game uses native JavaScript ES modules (`<script type="module">`), serve `web_build/` over HTTP:
 
 ```bash
-python3 -m http.server 8000 --directory web_build
+python3 -m http.server 8173 --bind 127.0.0.1 --directory web_build
 ```
 
-Then open `http://localhost:8000` in your browser.
+Then open [Meng Racing](http://127.0.0.1:8173/) in your browser. Opening `web_build/index.html` from disk also provides this link when the browser blocks local modules.
 
 ### Controls
 
@@ -40,7 +40,7 @@ With music playing, the rocket malfunction cues one of two versions of the hook.
 
 ## Level 1 — Street racing
 
-The default view follows your car from behind, as in Level 2. For the original overhead view, open [the classic camera](http://localhost:8000/?camera=classic) or append `?camera=classic` to the game URL. Both views use the same 600 m course, speed limits, steering and collision rules.
+The default view follows your car from behind, as in Level 2. For the original overhead view, open [the classic camera](http://127.0.0.1:8173/?camera=classic) or append `?camera=classic` to the game URL. Both views use the same 600 m course, speed limits, steering and collision rules.
 
 - **Speed** — Road texture, curbs, lamps and storefront signs move with the car. NOS widens the view and adds exhaust flames and longer light trails. Reduced motion keeps the camera fixed and removes the streaks.
 - **Heat warning** — A gauge appears behind your car at 45% heat. The car glows and starts to shake as the engine gets hotter. At 75% the red warning tells you to release Shift. At 100% the engine blows. Reduced motion turns off the heat shake.
