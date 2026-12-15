@@ -1,5 +1,5 @@
 // --- main.js ---
-import './music.js?v=8';
+import { selectMusic, rocketDrop } from './music.js?v=20';
 import { shopsForBlock, paintShops, paintFoodTruck, streetSigns } from './roadside.js?v=13';
 import { drawMenu, menuHit } from './menu.js?v=18';
 import { createCourse, equipRocket, updateTimeRun, RUN_METERS, PIXELS_PER_METER } from './time-course.js?v=18';
@@ -152,6 +152,7 @@ class Game {
 
     showPrologue() {
         this.level = 2;
+        selectMusic(this.level);
         this.gameState = 'PROLOGUE';
         this.raceFinished = false;
         this.raceStarted = false;
@@ -222,6 +223,7 @@ class Game {
     returnToMenu() {
         document.body.classList.remove('blackout');
         this.level = 1;
+        selectMusic(this.level);
         this.timeRun = null;
         this.timeCourse = null;
         this.finishLineY = this.startY - RACE_METERS * PIXELS_PER_METER;
@@ -727,8 +729,10 @@ class Game {
         }
 
         // Entities
-        if (this.car1) this.car1.update(dt);
+        const wasLocked = this.car1.flight?.locked;
+        this.car1.update(dt);
         if (this.level === 2) {
+            if (!wasLocked && this.car1.flight.locked) rocketDrop();
             if (this.car2) {
                 const { locked, burst } = this.car1.flight;
                 this.car2.aiAccelerate = true;

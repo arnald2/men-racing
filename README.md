@@ -22,7 +22,7 @@ Then open `http://localhost:8000` in your browser.
 ### Controls
 
 - **Driver selection** — Click a driver or cycle through the lineup with the arrow keys or WASD. Click Start Race or press Enter.
-- **R / music button** — Play or pause “El especulador” by algoandamal. Each page load starts silent. The game fetches the MP3 only when you turn music on, then loops it at 25% volume through races and rematches.
+- **R / music button** — Music starts off. The first press loads the current song at 25% volume. The garage and Level 1 play “El especulador” by algoandamal. Entering Level 2 switches to “Sin Frenos”, an original Latin electronic instrumental. Your on/off choice carries across levels and rematches until you reload.
 - **Left and Right / A and D** — Steer in both levels. In Level 1, use Up and Down or W and S for gas and brakes.
 - **Shift** — Hold to fire NOS in Level 1. Release to cool the engine. In Level 2, tap once to trigger the rocket.
 - **Enter**: Start race / rematch
@@ -31,6 +31,8 @@ Then open `http://localhost:8000` in your browser.
 ## Level 2 — Alien NOS
 
 Press **2** in the garage or after winning Level 1. Press **Enter** or click **Launch** to start with your chosen driver. **Enter** after a crash or finish retries the same level. **Esc** returns to the garage.
+
+With music playing, the rocket malfunction cues one of two versions of the hook. Each accelerates from 124 to 133 to 145 BPM over the three eras. The full track loops while you play.
 
 - Line up beside a rival on Okeechobee Road and tap **Shift**. When NOS cuts out, the rocket locks on and a wormhole spreads from your car, leaving the other driver in Hialeah. Holding Shift trips the cutoff after a short burst. If you leave it alone, the starter fires the burst automatically.
 - Steer through the gaps between red brackets. The rocket keeps accelerating even if you brake. One hit ends the 2,200-meter run.
