@@ -1304,9 +1304,10 @@ function dance(ctx, driver, time) {
     ctx.restore();
 }
 
-export function drawVictory(ctx, driver, rival, time, playerWon, crashReason) {
+export function drawVictory(ctx, driver, rival, time, playerWon, crashReason, level = 1) {
     const headline = playerWon ? 'YOU WIN!' : `${driver.firstName} WINS!`;
-    const subtitle = crashReason === 'CRASH' ? 'YOU WRECKED IN TRAFFIC!' :
+    const subtitle = level === 2 && playerWon ? 'GOOD LUCK GETTING HOME.' :
+        crashReason === 'CRASH' ? 'YOU WRECKED IN TRAFFIC!' :
         crashReason === 'OVERHEAT' ? 'YOUR ENGINE OVERHEATED!' :
         `${driver.firstName} SMOKED ${rival.firstName}!`;
     const { width, height } = ctx.canvas;
@@ -1360,8 +1361,14 @@ export function drawVictory(ctx, driver, rival, time, playerWon, crashReason) {
     ctx.fillRect(-245, 605, 490, 56);
     ctx.font = 'bold 18px Arial, sans-serif';
     ctx.fillStyle = '#56e8ff';
-    ctx.fillText('ENTER   REMATCH', -113, 640);
+    ctx.fillText(level === 2 ? 'ENTER   RUN AGAIN' : 'ENTER   REMATCH', -113, 640);
     ctx.fillStyle = '#fff';
     ctx.fillText('M   SWITCH MENG', 111, 640);
+    if (level === 1 && playerWon) {
+        ctx.fillStyle = '#7329c9';
+        ctx.fillRect(-175, 667, 350, 43);
+        ctx.fillStyle = '#fff';
+        ctx.fillText('[ 2 ]     LEVEL 2    /    ALIEN NOS   »', 0, 695);
+    }
     ctx.restore();
 }

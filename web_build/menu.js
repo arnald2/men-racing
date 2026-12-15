@@ -1,6 +1,6 @@
-import { Car } from './car.js?v=14';
+import { Car } from './car.js?v=18';
 import { CAR_TYPES } from './utils.js?v=7';
-import { drawDriverPortrait } from './drivers.js?v=10';
+import { drawDriverPortrait } from './drivers.js?v=18';
 import { glow } from './lighting.js?v=10';
 
 const art = new Image();
@@ -10,6 +10,7 @@ const rowStep = 119;
 const raceTop = 605;
 
 export function menuHit(x, y) {
+    if (x >= 544 && x <= 898 && y >= raceTop && y < raceTop + 64) return 'level2';
     if (y >= 165 && y <= 192) {
         if (x >= 444 && x <= 476) return 'prev';
         if (x >= 484 && x <= 516) return 'next';
@@ -146,5 +147,22 @@ export function drawMenu(ctx, selected) {
     ctx.font = 'italic 31px Impact, "Arial Black", sans-serif';
     ctx.fillText('START RACE', 91, raceTop + 44);
     key(ctx, 'ENTER', 404, raceTop + 19, 75);
+
+    panel(ctx, 544, raceTop, 354, 64, 13);
+    const purple = ctx.createLinearGradient(544, 0, 898, 0);
+    purple.addColorStop(0, '#5c1c9d');
+    purple.addColorStop(1, '#100e34');
+    ctx.fillStyle = purple;
+    ctx.fill();
+    ctx.strokeStyle = '#c090ff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#e5caff';
+    ctx.font = '900 14px Arial';
+    ctx.fillText('LEVEL 2', 572, raceTop + 37);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'italic 29px Impact, "Arial Black", sans-serif';
+    ctx.fillText('ALIEN NOS', 654, raceTop + 43, 160);
+    key(ctx, '2', 835, raceTop + 19, 32);
     ctx.restore();
 }

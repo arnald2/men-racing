@@ -1,9 +1,9 @@
 # Meng Racing - HTML5 Edition
 
-A single-player street drag racing game down W 49th St with rocket NOS boosters, traffic weaving, and rival drivers!
+A two-level street racer set in Hialeah. Race down W 49th Street, then strap an alien rocket to your roof on Okeechobee Road and tear through time.
 Ported from Godot to native HTML5 Canvas + ES Modules.
 
-**WARNING: Don't overheat your rocket boosters or your car will EXPLODE!**
+In Level 1, watch your engine heat. In Level 2, watch the road. One hit ends the run.
 
 ## Play Online
 
@@ -23,12 +23,20 @@ Then open `http://localhost:8000` in your browser.
 
 - **Driver selection** — Click a driver or cycle through the lineup with the arrow keys or WASD. Click Start Race or press Enter.
 - **R / music button** — Play or pause “El especulador” by algoandamal. Each page load starts silent. The game fetches the MP3 only when you turn music on, then loops it at 25% volume through races and rematches.
-- **Arrow Keys / WASD**: Drive, brake, and weave between lanes
-- **Shift** — Hold to fire NOS. Release to cool the engine. You can boost throughout the race.
+- **Left and Right / A and D** — Steer in both levels. In Level 1, use Up and Down or W and S for gas and brakes.
+- **Shift** — Hold to fire NOS in Level 1. Release to cool the engine. In Level 2, tap once to trigger the rocket.
 - **Enter**: Start race / rematch
 - **M / Esc**: Return to driver selection menu
 
-## Game Features
+## Level 2 — Alien NOS
+
+Press **2** in the garage or after winning Level 1. Press **Enter** or click **Launch** to start with your chosen driver. **Enter** after a crash or finish retries the same level. **Esc** returns to the garage.
+
+- Line up beside a rival on Okeechobee Road and tap **Shift**. When NOS cuts out, the rocket locks on and a wormhole spreads from your car, leaving the other driver in Hialeah. Holding Shift trips the cutoff after a short burst. If you leave it alone, the starter fires the burst automatically.
+- Steer through the gaps between red brackets. The rocket keeps accelerating even if you brake. One hit ends the 2,200-meter run.
+- Race a mounted knight on a torchlit bridge and a T. rex on the jungle floor. Follow their line or pass them. The red brackets mark dangerous carriages, boulders and newborn stars. After the last star, the rocket surges into darkness before the victory dance.
+
+## Level 1 — Street racing
 
 - **Heat warning** — A gauge appears behind your car at 45% heat. The hood glows and the car starts shaking above 60%. At 75% the red warning tells you to release Shift. At 100% the engine blows. Reduced motion turns off the heat shake.
 - **Rival drivers** — The rival looks ahead for gaps in traffic, covers your lane when you close in, and times its NOS bursts around engine heat. Both drivers share the same physics and heat limits.
@@ -40,13 +48,17 @@ Then open `http://localhost:8000` in your browser.
 
 ## Testing
 
-Run `node --test tests/*.test.mjs` with Node.js to check blocking, overtaking, side contact, traffic avoidance, and NOS decisions.
+Run `node --test tests/*.test.mjs` with Node.js to check blocking, overtaking, side contact, traffic avoidance, NOS decisions, rocket lock, the timeline, collisions and a complete solo run.
 
 ## Project Structure
 
 - `web_build/index.html`: Entry point and HUD markup
 - `web_build/style.css`: Viewport layout and HUD styling
 - `web_build/main.js` — Game loop, world rendering, and camera scaling
+- `web_build/time-course.js` — Level 2 rocket physics, timeline and collisions
+- `web_build/time-art.js` and `web_build/alien-rocket.js` — Launch screen, portals, HUD and rocket
+- `web_build/warp-road.js` and `web_build/era-motion.js` — Projected terrain, moving scenery and character animation
+- `web_build/time/` — Level 2 illustrations, with [generation prompts](docs/alien-nos-art.md)
 - `web_build/menu.js` — Driver selection and the Hialeah backdrop
 - `web_build/lighting.js` — Cached Canvas 2D light sprites, pavement texture, and car lighting
 - `web_build/roadside.js` — Storefronts, landmarks, patios, and intersection signs

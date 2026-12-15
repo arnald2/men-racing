@@ -1,24 +1,26 @@
 // --- main.js ---
 import './music.js?v=8';
 import { shopsForBlock, paintShops, paintFoodTruck, streetSigns } from './roadside.js?v=13';
-import { drawMenu, menuHit } from './menu.js?v=14';
+import { drawMenu, menuHit } from './menu.js?v=18';
+import { createCourse, equipRocket, updateTimeRun, RUN_METERS, PIXELS_PER_METER } from './time-course.js?v=18';
+import { TimeRun, drawPrologue, prologueHit, loadTimeArt } from './time-art.js?v=19';
 import { glow, lightStreet, makeRoad, reflect } from './lighting.js?v=10';
 import { CAR_TYPES, randRange, clamp } from './utils.js?v=7';
 import { Input } from './input.js?v=8';
 import { PHYSICS_STEP } from './motion.js?v=11';
 import { resolveRacerContact } from './contact.js?v=10';
-import { Car } from './car.js?v=14';
-import { AIController } from './ai.js?v=14';
+import { Car } from './car.js?v=18';
+import { AIController } from './ai.js?v=18';
 import { ParticleSystem } from './particles.js?v=10';
 import {
     drawVictory,
     drawFlyingAccessory,
     drawDriverFlying,
     drawDriverSplatOnGlass
-} from './drivers.js?v=10';
+} from './drivers.js?v=18';
 
 const RACE_METERS = 600;
-const PIXELS_PER_METER = 20;
+const BLACKOUT_SECONDS = 1.4;
 const TILE_HEIGHT = 512;
 const TILE_MARGIN = 24; // Allow for horizontal camera shake.
 
@@ -27,17 +29,21 @@ class Game {
         this.canvas = document.getElementById('gameCanvas');
         this.ctx = this.canvas.getContext('2d', { alpha: false });
 
-        // States: MENU, RACING, FINISHED
+        this.level = 1;
         this.gameState = 'MENU';
 
         // Menu Selection
         this.selectedCarIndex = 0;
         this.lastInputTime = 0; // Debounce
         const hitTest = event => {
-            if (this.gameState !== 'MENU') return null;
+            if (this.gameState !== 'MENU' && this.gameState !== 'PROLOGUE' && !this.canAdvance()) return null;
             const rect = this.canvas.getBoundingClientRect();
-            return menuHit((event.clientX - rect.left) * this.canvas.width / rect.width,
-                (event.clientY - rect.top) * this.canvas.height / rect.height);
+            const x = (event.clientX - rect.left) * this.canvas.width / rect.width;
+            const y = (event.clientY - rect.top) * this.canvas.height / rect.height;
+            if (this.gameState === 'MENU') return menuHit(x, y);
+            if (this.gameState === 'PROLOGUE') return prologueHit(x, y);
+            if (this.canAdvance() && x >= 465 && x <= 815 && y >= 667 && y <= 710) return 'level2';
+            return null;
         };
         this.canvas.addEventListener('pointermove', event => {
             this.canvas.style.cursor = hitTest(event) === null ? '' : 'pointer';
@@ -45,9 +51,26 @@ class Game {
         this.canvas.addEventListener('click', event => {
             const hit = hitTest(event);
             if (hit === 'race') this.startRace();
+            else if (hit === 'level2') this.showPrologue();
+            else if (hit === 'menu') this.returnToMenu();
             else if (hit === 'prev') this.cycleDriver(-1);
             else if (hit === 'next') this.cycleDriver(1);
             else if (hit !== null) this.selectedCarIndex = hit;
+        });
+
+        // Handle single taps here so a short press between two renders still works.
+        window.addEventListener('keydown', event => {
+            if (event.repeat || event.ctrlKey || event.metaKey || event.altKey ||
+                event.target instanceof HTMLButtonElement) return;
+            if (event.key === '2' && (this.gameState === 'MENU' || this.canAdvance())) {
+                this.showPrologue();
+            } else if (this.gameState === 'PROLOGUE' && event.key === 'Enter') {
+                this.startRace(2);
+            } else if (this.level === 2 && this.raceStarted && !this.raceFinished && event.key === 'Shift') {
+                if (!this.car1.flight.locked) this.car1.flight.tapped = true;
+            } else if (this.level === 2 && event.key === 'Escape') {
+                this.returnToMenu();
+            }
         });
 
         this.raceStarted = false;
@@ -123,7 +146,28 @@ class Game {
         requestAnimationFrame(this.loop);
     }
 
-    startRace() {
+    canAdvance() {
+        return this.level === 1 && this.winner === this.playerDriver;
+    }
+
+    showPrologue() {
+        this.level = 2;
+        this.gameState = 'PROLOGUE';
+        this.raceFinished = false;
+        this.raceStarted = false;
+        this.canvas.style.cursor = '';
+        this.lastInputTime = 0;
+        this.gridQueue = null;
+        this.victoryFrame = null;
+        this.winner = null;
+        document.getElementById('ui-layer').style.display = 'none';
+        loadTimeArt();
+    }
+
+    startRace(level = this.level) {
+        document.body.classList.remove('blackout');
+        this.level = level;
+        this.finishLineY = this.startY - (level === 2 ? RUN_METERS : RACE_METERS) * PIXELS_PER_METER;
         this.canvas.style.cursor = '';
         this.gameState = 'RACING';
         this.raceStarted = false;
@@ -139,7 +183,9 @@ class Game {
         this.victoryFrame = null;
 
         // Show UI
-        document.getElementById('ui-layer').style.display = 'flex';
+        const hud = document.getElementById('ui-layer');
+        hud.style.display = 'flex';
+        hud.classList.toggle('time-run', this.level === 2);
         this.ui.centerMsg.textContent = "";
         this.ui.centerMsg.style.fontSize = "5em";
 
@@ -150,25 +196,36 @@ class Game {
 
         // Player (Left-center lane)
         this.car1 = new Car(this, this.canvas.width / 2 - 80, startY, false, playerStats.color);
-
-        // Rival Meng (Right-center lane)
-        const aiIndex = (this.selectedCarIndex + 1) % CAR_TYPES.length;
-        const aiStats = CAR_TYPES[aiIndex];
+        const aiStats = CAR_TYPES[(this.selectedCarIndex + 1) % CAR_TYPES.length];
         this.aiDriver = aiStats.driver;
         this.car2 = new Car(this, this.canvas.width / 2 + 36, startY, true, aiStats.color);
 
-        // Update HUD panel titles with the racers' names
-        if (this.ui.p1.title) this.ui.p1.title.textContent = `YOU: ${this.playerDriver.firstName}`;
-        if (this.ui.p2.title) this.ui.p2.title.textContent = `RIVAL: ${this.aiDriver.firstName}`;
-
-        this.aiController = new AIController(this.car2);
-
-        // If the player starts immediately, build any missing scenery on demand.
-        if (!this.gridQueue) this.generateEnvironment();
+        if (this.level === 2) {
+            // A drag start on Okeechobee. The rival has ordinary, limited NOS.
+            this.aiController = null;
+            this.car2.baseAcceleration = 900;
+            this.car2.maxSpeed = 345;
+            this.car2.boostMaxSpeed = 970;
+            this.car2.rocketBoostPower = 1800;
+            equipRocket(this.car1);
+            this.generateEnvironment();
+            this.timeRun = new TimeRun(this);
+        } else {
+            this.aiController = new AIController(this.car2);
+            this.ui.p1.title.textContent = `YOU: ${this.playerDriver.firstName}`;
+            this.ui.p2.title.textContent = `RIVAL: ${this.aiDriver.firstName}`;
+            if (!this.gridQueue) this.generateEnvironment();
+        }
         this.gridQueue = null;
     }
 
     returnToMenu() {
+        document.body.classList.remove('blackout');
+        this.level = 1;
+        this.timeRun = null;
+        this.timeCourse = null;
+        this.finishLineY = this.startY - RACE_METERS * PIXELS_PER_METER;
+        this.canvas.style.cursor = '';
         this.gameState = 'MENU';
         this.raceStarted = false;
         this.raceFinished = false;
@@ -209,8 +266,8 @@ class Game {
         const cameraY = this.car1.y - (this.canvas.height * 0.72) - this.cameraLeadOffset;
 
         if (isPlayer) {
-            const screenX = this.car1.x + this.car1.width / 2;
-            const screenY = (this.car1.y + this.car1.height / 2) - cameraY;
+            const screenX = this.level === 2 ? this.timeRun.playerX() : this.car1.x + this.car1.width / 2;
+            const screenY = this.level === 2 ? 552 : (this.car1.y + this.car1.height / 2) - cameraY;
             this.triggerDriverSplat(screenX, screenY, this.playerDriver, reason);
 
             // Rematch is available immediately. Finish the crash animation before the podium.
@@ -455,7 +512,7 @@ class Game {
 
         if (ds.impactY + ds.slideDist > this.canvas.height - 40 || ds.t >= 3.4) {
             this.driverSplat = null;
-            this.endRace(this.car2.hasExploded ? null : this.aiDriver);
+            this.endRace(this.level === 1 && !this.car2.hasExploded ? this.aiDriver : null);
         }
     }
 
@@ -480,7 +537,8 @@ class Game {
         this.opponentBounce = null;
         this.winner = driver;
         this.victoryTime = 0;
-        if (driver) {
+        if (this.level === 2 && driver) document.body.classList.add('blackout');
+        if (driver || this.level === 2) {
             this.ui.centerMsg.textContent = '';
             document.getElementById('ui-layer').style.display = 'none';
         } else {
@@ -618,6 +676,11 @@ class Game {
             return;
         }
 
+        if (this.gameState === 'PROLOGUE') {
+            this.lastInputTime += dt;
+            if (Input.isPressed('m')) this.returnToMenu();
+            return;
+        }
         // Restart or Switch Character Logic (Finished State)
         if (this.gameState === 'FINISHED' || this.raceFinished) {
             if (Input.isPressed('enter')) {
@@ -631,11 +694,13 @@ class Game {
             // Freeze the race for either winner. Only the crash effects or dance advance.
             if (this.driverSplat) {
                 this.car1.particles.update(dt);
-                this.car2.particles.update(dt);
+                this.car2?.particles.update(dt);
                 this.worldParticles.update(dt);
                 this.updateDriverSplat(dt);
             } else if (this.winner) {
                 this.victoryTime += dt;
+                if (this.level === 2 && this.victoryTime >= BLACKOUT_SECONDS &&
+                    this.victoryTime - dt < BLACKOUT_SECONDS) document.body.classList.remove('blackout');
             }
             return;
         }
@@ -663,7 +728,18 @@ class Game {
 
         // Entities
         if (this.car1) this.car1.update(dt);
-        if (this.car2) this.car2.update(dt);
+        if (this.level === 2) {
+            if (this.car2) {
+                const { locked, burst } = this.car1.flight;
+                this.car2.aiAccelerate = true;
+                this.car2.aiBoost = burst > 0 && !locked;
+                this.car2.update(dt);
+                if (!locked) resolveRacerContact(this.car1, this.car2);
+            }
+            if (this.raceStarted) updateTimeRun(this);
+            return;
+        }
+        this.car2.update(dt);
         this.updateTrafficAndCollisions(dt);
         if (this.aiController && !this.raceFinished) this.aiController.update(dt);
 
@@ -834,6 +910,13 @@ class Game {
 
         const roadX = this.roadX;
         const roadWidth = this.roadWidth;
+
+        if (this.level === 2) {
+            this.timeCourse = createCourse();
+            this.palms = [];
+            this.streetlights = [];
+            return;
+        }
 
         // 1. Generate organic ground patches
         const trackLength = this.startY - (this.finishLineY - 1000);
@@ -2491,14 +2574,27 @@ class Game {
     }
 
     draw() {
+        if (this.gameState === 'PROLOGUE') {
+            drawPrologue(this.ctx, this.lastInputTime);
+            return;
+        }
         if (this.gameState === 'MENU') {
             drawMenu(this.ctx, this.selectedCarIndex);
             this.prepareGrid();
             return;
         }
 
+        // Beyond the Big Bang there is no scene to freeze under the podium.
+        if (this.level === 2 && this.winner) {
+            this.ctx.fillStyle = '#000';
+            this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+            const time = this.victoryTime - BLACKOUT_SECONDS;
+            if (time >= 0) drawVictory(this.ctx, this.winner, null, time, true, null, 2);
+            return;
+        }
+
         // Catch-up ticks share one HUD update and one canvas render.
-        if (!this.winner) {
+        if (this.level === 1 && !this.winner) {
             this.updateUI(this.car1, this.ui.p1);
             this.updateUI(this.car2, this.ui.p2);
         }
@@ -2515,7 +2611,7 @@ class Game {
             }
             const playerWon = this.winner === this.playerDriver;
             const other = playerWon ? this.aiDriver : this.playerDriver;
-            drawVictory(this.ctx, this.winner, other, this.victoryTime, playerWon, this.car1.explosionReason);
+            drawVictory(this.ctx, this.winner, other, this.victoryTime, playerWon, this.car1.explosionReason, this.level);
         }
     }
 
@@ -2704,21 +2800,7 @@ class Game {
         ctx.fillText("FINISH", this.canvas.width / 2, this.finishLineY - 255);
     }
 
-    drawRace() {
-        // Keep the roadway readable on NOS. Reserve sudden jolts for impacts.
-        const impact = Math.max(this.driverSplat?.impactShake || 0, this.opponentBounce?.impactTap || 0);
-        const vibration = this.raceFinished ? 0 : this.speedBlurAmount;
-        const shakeX = impact ? (Math.random() * 2 - 1) * impact : 0;
-        const shakeY = impact ? (Math.random() * 2 - 1) * impact :
-            Math.sin(this.car1.visualTime * 46) * vibration * 0.9;
-
-        const cameraY = this.car1.y - (this.canvas.height * 0.72) - this.cameraLeadOffset + shakeY;
-        const viewTop = cameraY;
-        const viewBottom = cameraY + this.canvas.height;
-
-        this.ctx.save();
-        this.ctx.translate(shakeX, -cameraY);
-
+    drawCity(viewTop, viewBottom, bridgeVisible, deckY) {
         const first = Math.floor(viewTop / TILE_HEIGHT);
         for (let i = first; i * TILE_HEIGHT < viewBottom; i++) {
             this.ctx.drawImage(this.roadTile(i), -TILE_MARGIN, i * TILE_HEIGHT);
@@ -2726,10 +2808,6 @@ class Game {
         // Prepare the next section before it reaches the screen.
         if (viewTop - first * TILE_HEIGHT < 160) this.roadTile(first - 1);
 
-        // Keep the lower lighting and upper deck in sync through the parallax shift.
-        const offset = this.overpassY + this.overpassHeight / 2 - (viewTop + viewBottom) / 2;
-        const deckY = this.overpassY + clamp(offset * 0.08, -26, 26);
-        const bridgeVisible = deckY + this.overpassHeight + 130 > viewTop && deckY - 130 < viewBottom;
         if (bridgeVisible) this.drawUnderpass(this.ctx, deckY);
 
         for (const palm of this.palms) {
@@ -2774,6 +2852,35 @@ class Game {
                 this.drawTrafficSignalsAndCrossCars(this.ctx, cs);
             }
         }
+    }
+
+    drawRace() {
+        if (this.level === 2) {
+            this.timeRun.draw(this.ctx);
+            if (this.driverSplat?.active) this.drawDriverSplat(this.ctx);
+            return;
+        }
+
+        // Keep the roadway readable on NOS. Reserve sudden jolts for impacts.
+        const impact = Math.max(this.driverSplat?.impactShake || 0, this.opponentBounce?.impactTap || 0);
+        const vibration = this.raceFinished ? 0 : this.speedBlurAmount;
+        const shakeX = impact ? (Math.random() * 2 - 1) * impact : 0;
+        const shakeY = impact ? (Math.random() * 2 - 1) * impact :
+            Math.sin(this.car1.visualTime * 46) * vibration * 0.9;
+
+        const cameraY = this.car1.y - (this.canvas.height * 0.72) - this.cameraLeadOffset + shakeY;
+        const viewTop = cameraY;
+        const viewBottom = cameraY + this.canvas.height;
+
+        this.ctx.save();
+        this.ctx.translate(shakeX, -cameraY);
+
+        // Keep the lower lighting and upper deck in sync through the parallax shift.
+        const offset = this.overpassY + this.overpassHeight / 2 - (viewTop + viewBottom) / 2;
+        const deckY = this.overpassY + clamp(offset * 0.08, -26, 26);
+        const bridgeVisible = deckY + this.overpassHeight + 130 > viewTop && deckY - 130 < viewBottom;
+
+        this.drawCity(viewTop, viewBottom, bridgeVisible, deckY);
 
         // Draw NOS Motion Afterimage Trail behind Player Car
         if (this.carTrailHistory.length > 0 && !this.car1.hasExploded) {
@@ -2810,7 +2917,6 @@ class Game {
             this.car1.drawHeatWarning(this.ctx, this.car1.y + this.car1.height - cameraY + shakeY);
         }
 
-        // 18. Distance Indicator (UI Overlay)
         const distPixels = this.car1.y - this.finishLineY;
         const distMeters = Math.max(0, Math.floor(distPixels / PIXELS_PER_METER));
 

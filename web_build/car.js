@@ -1,4 +1,6 @@
 // --- car.js ---
+import { updateRocket } from './time-course.js?v=18';
+import { drawRocket } from './alien-rocket.js?v=18';
 import { carLight, glow, headlights, reflect } from './lighting.js?v=10';
 import { nextSpeed, nextLateralSpeed } from './motion.js?v=11';
 import { randRange, clamp } from './utils.js?v=7';
@@ -155,24 +157,24 @@ export class Car {
             if (Input.isPressed('arrowright') || Input.isPressed('d')) steerInput += 1;
         }
 
-        // NOS is always available. Let off the button or brake to cool down.
-        const isBoosting = wantsBoost && !isBraking;
-        this.temperature += (isBoosting ? this.heatBuildupRate : -this.coolingRate) * dt;
-
-        this.isAccelerating = isAccelerating;
-        this.isBraking = isBraking;
-        this.isBoosting = isBoosting;
-
-        // Clamp Temp
-        this.temperature = Math.max(0, Math.min(this.maxTemperature, this.temperature));
-
-        // Check Explosion from Overheat
-        if (this.temperature >= this.maxTemperature) {
-            this.explode("OVERHEAT");
-            return;
+        let speed;
+        if (this.alienRocket) {
+            speed = updateRocket(this, dt, wantsBoost, isBraking);
+            isBraking = this.isBraking;
+            isAccelerating = this.isAccelerating;
+        } else {
+            this.isAccelerating = isAccelerating;
+            this.isBraking = isBraking;
+            this.isBoosting = wantsBoost && !isBraking;
+            this.temperature = clamp(this.temperature +
+                (this.isBoosting ? this.heatBuildupRate : -this.coolingRate) * dt, 0, this.maxTemperature);
+            if (this.temperature >= this.maxTemperature) {
+                this.explode("OVERHEAT");
+                return;
+            }
+            speed = nextSpeed(this, this.getSpeed(), dt, isAccelerating, isBraking, this.isBoosting);
         }
-
-        const speed = nextSpeed(this, this.getSpeed(), dt, isAccelerating, isBraking, isBoosting);
+        const isBoosting = this.isBoosting;
         this.velocity.y = -speed;
         if (isBraking && speed > 120 && Math.random() < 0.45) this.emitTireSmoke(false);
         this.velocity.x = nextLateralSpeed(this, this.velocity.x, speed, steerInput, dt);
@@ -195,10 +197,12 @@ export class Car {
         }
 
         // Update Visual Steering Angle & NOS Wheelie Tilt-Up
-        const targetSteerAngle = clamp(this.velocity.x / this.maxSteerSpeed, -1, 1);
+        // The Level 2 camera tracks the car level. Only its exhaust banks.
+        const targetSteerAngle = this.alienRocket ? 0 : clamp(this.velocity.x / this.maxSteerSpeed, -1, 1);
         this.steerAngle += (targetSteerAngle - this.steerAngle) * Math.min(1, dt * 12);
 
-        const targetWheelie = isBoosting ? 1.0 : ((isAccelerating && speed < 170 && speed > 15) ? 0.28 : 0.0);
+        const targetWheelie = this.alienRocket ? 0 :
+            isBoosting ? 1.0 : ((isAccelerating && speed < 170 && speed > 15) ? 0.28 : 0.0);
         const wheelieRate = isBoosting ? 7.5 : 5.5;
         this.wheelieAmount += (targetWheelie - this.wheelieAmount) * Math.min(1, dt * wheelieRate);
 
@@ -322,7 +326,7 @@ export class Car {
         ctx.drawImage(this.afterimage, -this.afterimage.width / 2, -this.afterimage.height / 2 - lift * 12);
     }
 
-    draw(ctx, viewTop, viewBottom) {
+    draw(ctx, viewTop, viewBottom, lightsOn = true) {
         this.particles.draw(ctx, viewTop, viewBottom);
 
         if (this.hasExploded) return;
@@ -347,8 +351,9 @@ export class Car {
             visualTime: this.visualTime,
             steerAngle: this.steerAngle,
             wheelieAmount: this.blocked ? 0 : this.wheelieAmount,
+            alienRocket: this.alienRocket,
             light: carLight(this, this.game.streetlights),
-            lightsOn: true
+            lightsOn
         });
     }
 
@@ -753,6 +758,8 @@ export class Car {
         ctx.fillRect(W - 14.7, 77.0, 8.5, 1.2);
 
         // =========================================================================
+        if (opts.alienRocket) drawRocket(ctx, visualTime, isBoosting);
+
         // 11. OVERHEAT THERMAL DANGER SHIMMER
         // =========================================================================
         if (temperature >= HEAT_VISIBLE) {

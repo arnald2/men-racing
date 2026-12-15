@@ -130,3 +130,8 @@ h2 {
     white-space: pre;
     z-index: 10;
 }
+
+/* The chase camera draws its own tachometer and clock. Keep the countdown. */
+.time-run .panel { display: none; }
+body.blackout { background: #000; }
+.blackout #music { visibility: hidden; }
