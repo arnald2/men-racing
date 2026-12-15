@@ -216,6 +216,9 @@ export class Car {
             this.emitTireSmoke(false);
         }
 
+        // The street chase renderer draws its own boost and engine heat.
+        if (this.game.level === 1 && this.game.streetRun) return;
+
         // Dual Exhaust Booster Emitter + Wheelie Tail Sparks
         if (isBoosting) {
             const leftNozzleX = this.x + this.width * 0.34;

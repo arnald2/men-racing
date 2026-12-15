@@ -121,7 +121,7 @@ function emblem(ctx, style, neon) {
     ctx.restore();
 }
 
-function marquee(ctx, shop, cx, cy) {
+export function marquee(ctx, shop, cx, cy) {
     ctx.save();
     ctx.translate(cx, cy);
     const { name, line, style, neon, trim } = shop;

@@ -8,6 +8,7 @@ import { drawLandscape } from './era-motion.js?v=18';
 const TAU = Math.PI * 2;
 const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 const artwork = { ignition: new Image(), chase: new Image() };
+export const chaseImage = artwork.chase;
 // Start decoding the car before the garage opens, including on a direct launch.
 artwork.chase.src = new URL('./time/chase.webp', import.meta.url);
 artwork.ignition.fetchPriority = 'low';
@@ -331,7 +332,7 @@ function stockRoof(ctx, color) {
 
 // One chassis, aspect ratio and camera from the countdown through creation.
 // Only the rival recedes with distance. NOS changes the lighting and exhaust.
-function chaseCar(ctx, img, car, x, y, t, space, scale = 1) {
+export function chaseCar(ctx, img, car, x, y, t, space, scale = 1) {
     const w = 156, h = w/2;
     const pulse = Math.sin(t * 34) * 0.07;
     ctx.save();
@@ -345,14 +346,14 @@ function chaseCar(ctx, img, car, x, y, t, space, scale = 1) {
     ctx.imageSmoothingQuality = 'medium';
     const row = img.naturalHeight / 3;
     const paint = CAR_TYPES.findIndex(type => type.color === car.color);
-    if (car.isAI) {
+    if (!car.alienRocket) {
         ctx.save();
         ctx.beginPath();
         ctx.rect(-w/2, -29, w, h);
         ctx.clip();
     }
     ctx.drawImage(img, 0, row * paint, img.naturalWidth, row, -w/2, -h/2, w, h);
-    if (car.isAI) {
+    if (!car.alienRocket) {
         ctx.restore();
         stockRoof(ctx, car.color);
     } else {
@@ -428,7 +429,7 @@ function drawLoss(ctx, flight) {
     label(ctx, 'ESC   GARAGE', '900 19px Arial', '#fff', 778, 448);
 }
 
-function driverTag(ctx, x, y, name, tint) {
+export function driverTag(ctx, x, y, name, tint) {
     ctx.save();
     ctx.textAlign = 'center';
     box(ctx, '#060917de', x - 43, y - 25, 86, 26, 4);

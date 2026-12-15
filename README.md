@@ -40,7 +40,10 @@ With music playing, the rocket malfunction cues one of two versions of the hook.
 
 ## Level 1 — Street racing
 
-- **Heat warning** — A gauge appears behind your car at 45% heat. The hood glows and the car starts shaking above 60%. At 75% the red warning tells you to release Shift. At 100% the engine blows. Reduced motion turns off the heat shake.
+The default view follows your car from behind, as in Level 2. For the original overhead view, open [the classic camera](http://localhost:8000/?camera=classic) or append `?camera=classic` to the game URL. Both views use the same 600 m course, speed limits, steering and collision rules.
+
+- **Speed** — Road texture, curbs, lamps and storefront signs move with the car. NOS widens the view and adds exhaust flames and longer light trails. Reduced motion keeps the camera fixed and removes the streaks.
+- **Heat warning** — A gauge appears behind your car at 45% heat. The car glows and starts to shake as the engine gets hotter. At 75% the red warning tells you to release Shift. At 100% the engine blows. Reduced motion turns off the heat shake.
 - **Rival drivers** — The rival looks ahead for gaps in traffic, covers your lane when you close in, and times its NOS bursts around engine heat. Both drivers share the same physics and heat limits.
 - **Custom Canvas Effects**: Particle flames, speed blur, and animated driver reactions.
 - **Night racing** — Steerable headlights, reflections on wet asphalt, neon storefronts and moving shadows under streetlights.
@@ -50,13 +53,15 @@ With music playing, the rocket malfunction cues one of two versions of the hook.
 
 ## Testing
 
-Run `node --test tests/*.test.mjs` with Node.js to check blocking, overtaking, side contact, traffic avoidance, NOS decisions, rocket lock, the timeline, collisions and a complete solo run.
+Run `node --test tests/*.test.mjs` with Node.js to check music selection, camera projection, blocking, overtaking, side contact, traffic avoidance, NOS decisions, rocket lock, the timeline, collisions and a complete solo run.
 
 ## Project Structure
 
 - `web_build/index.html`: Entry point and HUD markup
 - `web_build/style.css`: Viewport layout and HUD styling
 - `web_build/main.js` — Game loop, world rendering, and camera scaling
+- `web_build/street-run.js` and `web_build/street-camera.js` — Level 1 chase view and perspective
+- `web_build/street/` — W 49th Street background and traffic, with [art prompts](docs/street-art.md)
 - `web_build/time-course.js` — Level 2 rocket physics, timeline and collisions
 - `web_build/time-art.js` and `web_build/alien-rocket.js` — Launch screen, portals, HUD and rocket
 - `web_build/warp-road.js` and `web_build/era-motion.js` — Projected terrain, moving scenery and character animation

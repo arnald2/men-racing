@@ -1,15 +1,16 @@
 // --- main.js ---
 import { selectMusic, rocketDrop } from './music.js?v=20';
-import { shopsForBlock, paintShops, paintFoodTruck, streetSigns } from './roadside.js?v=13';
-import { drawMenu, menuHit } from './menu.js?v=18';
+import { shopsForBlock, paintShops, paintFoodTruck, streetSigns } from './roadside.js?v=21';
+import { StreetRun } from './street-run.js?v=22';
+import { drawMenu, menuHit } from './menu.js?v=22';
 import { createCourse, equipRocket, updateTimeRun, RUN_METERS, PIXELS_PER_METER } from './time-course.js?v=18';
-import { TimeRun, drawPrologue, prologueHit, loadTimeArt } from './time-art.js?v=19';
+import { TimeRun, drawPrologue, prologueHit, loadTimeArt } from './time-art.js?v=21';
 import { glow, lightStreet, makeRoad, reflect } from './lighting.js?v=10';
 import { CAR_TYPES, randRange, clamp } from './utils.js?v=7';
 import { Input } from './input.js?v=8';
 import { PHYSICS_STEP } from './motion.js?v=11';
 import { resolveRacerContact } from './contact.js?v=10';
-import { Car } from './car.js?v=18';
+import { Car } from './car.js?v=22';
 import { AIController } from './ai.js?v=18';
 import { ParticleSystem } from './particles.js?v=10';
 import {
@@ -84,12 +85,14 @@ class Game {
         // At most three tiles intersect the 720px view. Keep one more ahead.
         this.roadTiles = new Array(4);
         this.roadWidth = 340;
-        this.asphalt = this.ctx.createPattern(makeRoad(this.roadWidth), 'repeat');
         this.vignette = this.ctx.createRadialGradient(640, 370, 205, 640, 370, 760);
         this.vignette.addColorStop(0, '#01051900');
         this.vignette.addColorStop(0.7, '#0308203a');
         this.vignette.addColorStop(1, '#010418bc');
         this.roadX = this.canvas.width / 2 - this.roadWidth / 2;
+        this.streetRun = new URLSearchParams(location.search).get('camera') === 'classic'
+            ? null : new StreetRun(this);
+        if (!this.streetRun) this.asphalt = this.ctx.createPattern(makeRoad(this.roadWidth), 'repeat');
         this.overpassY = -4580;
         this.overpassHeight = 310;
 
@@ -186,7 +189,7 @@ class Game {
         // Show UI
         const hud = document.getElementById('ui-layer');
         hud.style.display = 'flex';
-        hud.classList.toggle('time-run', this.level === 2);
+        hud.classList.toggle('time-run', this.level === 2 || !!this.streetRun);
         this.ui.centerMsg.textContent = "";
         this.ui.centerMsg.style.fontSize = "5em";
 
@@ -212,6 +215,7 @@ class Game {
             this.generateEnvironment();
             this.timeRun = new TimeRun(this);
         } else {
+            this.streetRun?.reset();
             this.aiController = new AIController(this.car2);
             this.ui.p1.title.textContent = `YOU: ${this.playerDriver.firstName}`;
             this.ui.p2.title.textContent = `RIVAL: ${this.aiDriver.firstName}`;
@@ -268,8 +272,9 @@ class Game {
         const cameraY = this.car1.y - (this.canvas.height * 0.72) - this.cameraLeadOffset;
 
         if (isPlayer) {
-            const screenX = this.level === 2 ? this.timeRun.playerX() : this.car1.x + this.car1.width / 2;
-            const screenY = this.level === 2 ? 552 : (this.car1.y + this.car1.height / 2) - cameraY;
+            const screenX = this.level === 2 ? this.timeRun.playerX() :
+                this.streetRun?.position(car).x ?? this.car1.x + this.car1.width / 2;
+            const screenY = this.level === 2 || this.streetRun ? 552 : (this.car1.y + this.car1.height / 2) - cameraY;
             this.triggerDriverSplat(screenX, screenY, this.playerDriver, reason);
 
             // Rematch is available immediately. Finish the crash animation before the podium.
@@ -281,10 +286,12 @@ class Game {
         } else {
             // Rival crashed or overheated: do NOT end the race early!
             // Trigger a FAST, off-center, non-distracting rival camera bounce ("BOING!") while you keep driving!
-            const screenX = clamp(this.car2.x + this.car2.width / 2, 180, this.canvas.width - 180);
-            const screenY = clamp((this.car2.y + this.car2.height / 2) - cameraY, 80, this.canvas.height - 60);
+            const pos = this.streetRun?.position(car);
+            const screenX = clamp(pos?.x ?? car.x + car.width / 2, 180, this.canvas.width - 180);
+            const screenY = clamp(pos?.y ?? car.y + car.height / 2 - cameraY, 80, this.canvas.height - 60);
             this.triggerOpponentBounce(screenX, screenY, this.aiDriver);
 
+            if (this.streetRun) return; // The chase HUD already marks the rival out.
             const rivalName = this.aiDriver ? this.aiDriver.firstName : "RIVAL";
             this.ui.centerMsg.style.fontSize = "2.1em";
             this.ui.centerMsg.textContent = reason === "CRASH"
@@ -752,7 +759,9 @@ class Game {
         }
 
         // Update High-Speed Blur & NOS Afterimage Trail
-        if (this.car1) {
+        if (this.streetRun) {
+            this.streetRun.update(dt);
+        } else {
             const p1Speed = this.car1.getSpeed();
             const boosting = this.car1.isBoosting && !this.car1.blocked;
             const targetBlur = boosting
@@ -894,9 +903,14 @@ class Game {
         // Warm the starting grid a section at a time during driver selection.
         if (!this.gridQueue) {
             this.generateEnvironment();
+            if (this.streetRun) {
+                this.gridQueue = [];
+                return;
+            }
             const first = Math.floor((this.startY - this.canvas.height * 0.72) / TILE_HEIGHT);
             this.gridQueue = [first, first + 1, first - 1];
         }
+        if (this.streetRun) return;
         if (this.gridQueue.length) this.roadTile(this.gridQueue.shift());
         else if (!this.deckLayer) this.prepareOverpass();
     }
@@ -924,7 +938,7 @@ class Game {
 
         // 1. Generate organic ground patches
         const trackLength = this.startY - (this.finishLineY - 1000);
-        const detailCount = Math.floor(trackLength / 35);
+        const detailCount = this.streetRun ? 0 : Math.floor(trackLength / 35);
 
         for (let i = 0; i < detailCount; i++) {
             const side = Math.random() < 0.5 ? 'left' : 'right';
@@ -1000,6 +1014,7 @@ class Game {
             });
 
             // Corner Royal Palms flanking the cross-street intersection
+            if (this.streetRun) continue;
             this.envObjects.push(this.generatePalmData(roadX - 75, cs.y - 45, 'left', 'royal'));
             this.envObjects.push(this.generatePalmData(roadX - 75, cs.y + streetH - 25, 'left', 'royal'));
             this.envObjects.push(this.generatePalmData(roadX + roadWidth + 25, cs.y - 45, 'right', 'royal'));
@@ -1075,6 +1090,12 @@ class Game {
                 });
             }
         });
+
+        // Only the original overhead camera uses the painted map tiles.
+        if (this.streetRun) {
+            this.streetRun.buildScenery();
+            return;
+        }
 
         // Helper to check if a Y range collides with any Side Street or the Overpass
         const isZoneClear = (yTop, yBottom) => {
@@ -2598,7 +2619,7 @@ class Game {
         }
 
         // Catch-up ticks share one HUD update and one canvas render.
-        if (this.level === 1 && !this.winner) {
+        if (this.level === 1 && !this.winner && !this.streetRun) {
             this.updateUI(this.car1, this.ui.p1);
             this.updateUI(this.car2, this.ui.p2);
         }
@@ -2861,6 +2882,12 @@ class Game {
     drawRace() {
         if (this.level === 2) {
             this.timeRun.draw(this.ctx);
+            if (this.driverSplat?.active) this.drawDriverSplat(this.ctx);
+            return;
+        }
+        if (this.streetRun) {
+            this.streetRun.draw(this.ctx);
+            if (this.opponentBounce?.active) this.drawOpponentBounce(this.ctx);
             if (this.driverSplat?.active) this.drawDriverSplat(this.ctx);
             return;
         }
