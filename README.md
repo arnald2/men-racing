@@ -7,7 +7,7 @@ Ported from Godot to native HTML5 Canvas + ES Modules.
 
 ## Play Online
 
-Deployed to GitHub Pages: `https://arnald2.github.io/meng-racing/`
+Deployed to GitHub Pages: `https://arnald2.github.io/men-racing/`
 
 ## How to Play Locally
 
