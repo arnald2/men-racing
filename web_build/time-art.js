@@ -2,11 +2,11 @@
 import { glow } from './lighting.js?v=10';
 import { drawSurge } from './surge.js?v=26';
 import { clamp, CAR_TYPES } from './utils.js?v=7';
-import { PIXELS_PER_METER, ERAS, PORTALS, RUN_METERS, DRAG_CAR_WIDTH, NOS_READY, eraAt, yearsAgo } from './time-course.js?v=26';
-import { makeTerrain, drawCourse, ROAD_SCALE, screenX, drawSlipstream } from './warp-road.js?v=26';
+import { PIXELS_PER_METER, ERAS, PORTALS, RUN_METERS, DRAG_CAR_WIDTH, NOS_READY, eraAt, yearsAgo } from './time-course.js?v=27';
+import { makeTerrain, drawCourse, ROAD_SCALE, screenX, drawSlipstream } from './warp-road.js?v=27';
 import { scaleAt } from './street-camera.js?v=25';
 import { loadShops, drawBlock, pavement, drawPavement } from './street-surfaces.js?v=25';
-import { drawLandscape } from './era-motion.js?v=26';
+import { drawLandscape } from './era-motion.js?v=27';
 
 const TAU = Math.PI * 2;
 const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -18,7 +18,7 @@ artwork.booster.src = new URL('./time/booster.webp', import.meta.url);
 artwork.ignition.fetchPriority = 'low';
 artwork.ignition.src = new URL('./time/ignition.webp', import.meta.url);
 const terrain = {};
-let vortex;
+let vortex, fireball;
 let prepared = false;
 
 function layer(width, height) {
@@ -84,6 +84,7 @@ export function loadTimeArt() {
 function prepareArt() {
     if (prepared) return;
     if (!vortex) vortex = makeVortex();
+    else if (!fireball) fireball = makeFireball();
     else {
         for (const era of PORTALS) {
             if (era.art !== 'genesis' && !terrain[era.art] && artwork.terrain.complete &&
@@ -300,6 +301,67 @@ function wormhole(ctx, x, y, entry, t, reveal) {
     glow(ctx, x, y, 126, 126, '#7d32ff', 1 - entry);
 }
 
+// Bake the rolling edge of the explosion during the countdown. The hollow
+// core lets the wormhole stay visible as the fire overtakes the camera.
+function makeFireball() {
+    const ctx = layer(768, 768);
+    ctx.translate(384, 384);
+    for (let i = 0; i < 320; i++) {
+        const a = i * 2.4;
+        const d = 265 - i * .31 + 45 * noise(i) + 17 * Math.cos(9 * a) + 9 * Math.sin(17 * a);
+        const r = 8 + 48 * noise(i + 382);
+        const x = Math.cos(a) * d, y = Math.sin(a) * d;
+        const plume = ctx.createRadialGradient(x * .93, y * .93, 0, x, y, r);
+        plume.addColorStop(0, '#fffddd');
+        plume.addColorStop(.36, '#ffd73b');
+        plume.addColorStop(.58, '#ff6712ec');
+        plume.addColorStop(.75, '#c6200966');
+        plume.addColorStop(1, '#67042900');
+        disc(ctx, x, y, r, r, plume);
+    }
+    const core = ctx.createRadialGradient(0, 0, 99, 0, 0, 281);
+    core.addColorStop(0, '#ff780000');
+    core.addColorStop(.32, '#fff6bb');
+    core.addColorStop(.53, '#ffffed');
+    core.addColorStop(1, '#ffb21100');
+    disc(ctx, 0, 0, 281, 281, core);
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 500; i++) {
+        const a = i * 2.4;
+        const r = 213 + 155 * noise(i + 46);
+        const start = r - 92 * noise(i);
+        line(ctx, '#ff983999', .6 + 3 * noise(i + 11), Math.cos(a)*start, Math.sin(a)*start,
+            Math.cos(a)*r, Math.sin(a)*r);
+    }
+    return ctx.canvas;
+}
+
+function ignitionBlast(ctx, x, y, entry) {
+    const radius = 38 + 1280 * (1 - (1 - entry) ** 1.8);
+    const fade = clamp((.75 - entry) / .42, 0, 1);
+    if (!fade) return;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.globalAlpha = fade;
+    ctx.drawImage(fireball, -radius, -radius, radius * 2, radius * 2);
+    ctx.globalCompositeOperation = 'lighter';
+    // The pressure wave outruns the flame, carrying hot streaks with it.
+    ctx.strokeStyle = '#ffcc83';
+    ctx.lineWidth = 3 + 9 * fade;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 1.05, 0, TAU);
+    ctx.stroke();
+    for (let i = 0; i < 96; i++) {
+        const a = i * 2.4;
+        const dx = Math.cos(a), dy = Math.sin(a);
+        const tip = radius * (.72 + .97 * noise(i + 37));
+        const base = tip * (.56 + .36 * noise(i));
+        line(ctx, i % 3 ? '#ff9a46' : '#fff9de', 1 + i % 4, dx*base, dy*base, dx*tip, dy*tip);
+    }
+    glow(ctx, 0, 0, radius, radius, '#ffb043', Math.max(0, 1 - entry * 3.4));
+    ctx.restore();
+}
+
 const NOZZLE_Y = -32;
 
 function roofRocket(ctx, car, t) {
@@ -317,9 +379,11 @@ function roofRocket(ctx, car, t) {
     if (car.isBoosting) {
         // Steering bends the wake while the nozzle stays bolted to the car.
         const tail = car.velocity.x * -0.19;
-        const thrust = clamp((car.getSpeed() - 1100) / 2000, 0, 1);
-        const size = 193 + 86 * thrust;
+        const thrust = clamp((car.getSpeed() - 1800) / 2050, 0, 1);
+        const blast = reduce?.matches ? 0 : Math.max(0, 1 - car.flight.meters / PORTALS[0].at) ** 2;
+        const size = 193 + 86 * thrust + 112 * blast;
         glow(ctx,0,0,66,53,'#31afff',0.85);
+        if (blast) glow(ctx,0,0,140,90,'#ffaf4a',blast * .75);
         disc(ctx,0,0,18,16,'#fffbe3');
         for (const [radius, tint, reach] of [
             [21,'#8235ff',1],
@@ -335,8 +399,9 @@ function roofRocket(ctx, car, t) {
             ctx.fillStyle = color;
             ctx.beginPath();
             ctx.moveTo(-radius,0);
-            ctx.quadraticCurveTo(-radius*1.55,length*.35,tip,length);
-            ctx.quadraticCurveTo(radius*1.55,length*.35,radius,0);
+            const flare = radius * (1.55 + 2.9 * blast);
+            ctx.quadraticCurveTo(-flare,length*.35,tip,length);
+            ctx.quadraticCurveTo(flare,length*.35,radius,0);
             ctx.fill();
         }
         for (let i = 0; i < 16; i++) {
@@ -553,7 +618,7 @@ export class TimeRun {
             const distance = g.startY - car.y;
             drawStart(ctx, artwork.okeechobee, distance);
             if (!locked && !reduce?.matches && car.getSpeed() > 250) {
-                drawSlipstream(ctx, distance / PIXELS_PER_METER, '#ffd79e', car.getSpeed());
+                drawSlipstream(ctx, distance / PIXELS_PER_METER, '#ffd79e', car.getSpeed(), STREET_HORIZON);
             }
             const gap = rival ? car.y - rival.y : -200;
             if (gap > -126) {
@@ -577,9 +642,11 @@ export class TimeRun {
             const next = ERAS[index + 1];
             if (next && m >= next.opensAt) {
                 const entry = (m - next.opensAt) / (next.at - next.opensAt);
-                wormhole(ctx, x, y + NOZZLE_Y * CAR_SCALE, entry, t, () => scene(index + 1));
+                const nozzleY = y + NOZZLE_Y * CAR_SCALE;
+                wormhole(ctx, x, nozzleY, entry, t, () => scene(index + 1));
                 if (!reduce?.matches) {
-                    drawSurge(ctx, x, y + NOZZLE_Y * CAR_SCALE, entry, next.color, index === 0 ? 1 : .8);
+                    drawSurge(ctx, x, nozzleY, entry, next.color, index === 0 ? 1.22 : .8);
+                    if (index === 0) ignitionBlast(ctx, x, nozzleY, entry);
                 }
             }
             if (!reduce?.matches) drawSlipstream(ctx, m, era.color, car.getSpeed());

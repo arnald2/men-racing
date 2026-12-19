@@ -1,7 +1,7 @@
 // All three eras share a vanishing point and front bumper (z = 0).
 import { glow } from './lighting.js?v=10';
 import { clamp } from './utils.js?v=7';
-import { HAZARD_HALF_WIDTH, laneOffset, racerAt, visibleHazard } from './time-course.js?v=26';
+import { HAZARD_HALF_WIDTH, laneOffset, racerAt, visibleHazard } from './time-course.js?v=27';
 
 const HORIZON = 176;
 export const scaleAt = z => 40 / (40 + z);
@@ -322,25 +322,25 @@ export function drawCourse(ctx, meters, course, era, art, t) {
     ctx.restore();
 }
 
-export function drawSlipstream(ctx, m, color, speed) {
-    const amount = clamp((speed - 1100) / 2070, 0, 1);
+export function drawSlipstream(ctx, m, color, speed, horizon = HORIZON) {
+    const amount = clamp((speed - 650) / 3300, 0, 1);
     const count = 58 + Math.floor(amount * 110);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (let n = 0; n < count; n++) {
-        const z = 93 - (m + n * 21.73) % 111;
+        const z = 93 - (m * 2 + n * 21.73) % 111;
         const s = scaleAt(z);
-        const far = scaleAt(z + 4 + (14 + n % 31) * amount);
+        const far = scaleAt(z + 7 + (19 + n % 37) * amount);
         const side = n % 2 === 0 ? 1 : -1;
         const offset = (211 + n * 183 % 425) * side;
         const lift = (n * 491 % 935) - 440;
-        if (Math.abs(offset) * ROAD_SCALE * far > 644 || lift * far < -180 || lift * far > 548) continue;
+        if (Math.abs(offset) * ROAD_SCALE * far > 644 || lift * far < -horizon || lift * far > 720 - horizon) continue;
         ctx.globalAlpha = (0.10 + n % 7 * 0.054) * (0.53 + 0.69 * amount);
         ctx.lineWidth = 0.6 + s * 1.9;
         ctx.strokeStyle = n % 3 ? color : '#fff';
         ctx.beginPath();
-        ctx.moveTo(screenX(offset, s), HORIZON + lift * s);
-        ctx.lineTo(screenX(offset, far), HORIZON + lift * far);
+        ctx.moveTo(screenX(offset, s), horizon + lift * s);
+        ctx.lineTo(screenX(offset, far), horizon + lift * far);
         ctx.stroke();
     }
     ctx.restore();

@@ -12,10 +12,19 @@ test('Soundtrack follows level changes only after opting in', async t => {
     globalThis.document = { getElementById: () => button };
     globalThis.window = new EventTarget();
     const effects = [];
+    const blasts = [];
     const param = { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} };
     window.AudioContext = class {
         state = 'running';
         currentTime = 0;
+        sampleRate = 48000;
+        createBuffer(channels, size) {
+            const samples = new Float32Array(size);
+            return { getChannelData: () => samples };
+        }
+        createBufferSource() {
+            return { connect() {}, start() { blasts.push(this.buffer); } };
+        }
         createGain() { return { gain: { ...param }, connect: node => node }; }
         createOscillator() {
             return { frequency: param, connect: node => node, start() { effects.push(this.type); }, stop() {} };
@@ -47,6 +56,7 @@ test('Soundtrack follows level changes only after opting in', async t => {
     rocketDrop();
     selectMusic(1);
     assert.deepEqual(requests, []);
+    assert.equal(blasts.length, 0);
     assert.equal(audio.paused, true);
 
     toggle();
@@ -61,17 +71,22 @@ test('Soundtrack follows level changes only after opting in', async t => {
     sputter();
     rocketDrop();
     assert.deepEqual(effects, ['triangle', 'sawtooth', 'sine', 'triangle']);
+    assert.equal(blasts.length, 1);
+    assert.ok(blasts[0].getChannelData(0).some(sample => Math.abs(sample) > .01));
     const first = audio.currentTime;
     assert.ok(first > 0);
     toggle();
     sputter();
     rocketDrop();
     assert.equal(effects.length, 4);
+    assert.equal(blasts.length, 1);
     assert.equal(audio.currentTime, first);
     window.dispatchEvent(Object.assign(new Event('keydown'), { key: 'R' }));
     assert.equal(audio.currentTime, first);
     rocketDrop();
     assert.ok(audio.currentTime > first);
+    assert.equal(blasts.length, 2);
+    assert.equal(blasts[0], blasts[1]);
     selectMusic(1);
     assert.equal(label.textContent, 'El especulador');
     toggle();

@@ -3,8 +3,8 @@ import { clamp } from './utils.js?v=7';
 import { drawSurge } from './surge.js?v=26';
 import { glow, reflect, headlights } from './lighting.js?v=10';
 import { shopsForBlock, marquee } from './roadside.js?v=21';
-import { chaseImage, chaseCar, driverTag } from './time-art.js?v=26';
-import { PIXELS_PER_METER } from './time-course.js?v=26';
+import { chaseImage, chaseCar, driverTag } from './time-art.js?v=27';
+import { PIXELS_PER_METER } from './time-course.js?v=27';
 import { StreetCamera, scaleAt, floorAt, HORIZON, REAR } from './street-camera.js?v=25';
 import { loadShops, drawBlock, pavement, drawPavement } from './street-surfaces.js?v=25';
 

@@ -1,5 +1,5 @@
 // --- car.js ---
-import { updateRocket } from './time-course.js?v=26';
+import { dragSpeed, updateRocket } from './time-course.js?v=27';
 import { drawRocket } from './alien-rocket.js?v=18';
 import { carLight, glow, headlights, reflect } from './lighting.js?v=10';
 import { STREET_ACCELERATION, nextSpeed, nextLateralSpeed } from './motion.js?v=26';
@@ -162,6 +162,9 @@ export class Car {
             speed = updateRocket(this, dt, wantsBoost);
             isBraking = this.isBraking;
             isAccelerating = this.isAccelerating;
+        } else if (this.isAI && this.game.level === 2) {
+            this.isAccelerating = isAccelerating = true;
+            speed = dragSpeed(this, dt, this.game.car1.flight);
         } else {
             this.isAccelerating = isAccelerating;
             this.isBraking = isBraking;

@@ -34,7 +34,7 @@ Press **2** in the garage or after winning Level 1. Press **Enter** or click **L
 
 With music playing, the rocket malfunction cues one of two versions of the hook. Each accelerates from 124 to 133 to 145 BPM over the three eras. The full track loops while you play.
 
-- Race a rival on Okeechobee Road. The car accelerates automatically. Press Shift to see a failed ignition and a brief dip in speed. The final series of misfires begins at five seconds if you pressed early, or at 6.25 seconds if you never press. The rocket takes over 1.28 seconds later. A flash and zoom blur mark each wormhole. Enable reduced motion in your system settings to skip both effects.
+- Race a rival on Okeechobee Road. The car accelerates automatically to 200 mph in a quarter second. Press Shift to make the rocket sputter. The final misfires start as early as 2.8 seconds into the race, or automatically at 3.9 seconds. About a second later, a fireball bursts from the roof rocket and opens the first wormhole. Reduced motion skips the blast, flash and zoom blur. The boom plays only with music on.
 - Steer around the object inside the red brackets. One large obstacle appears at a time and always leaves two open lanes. Each portal adds thrust and leaves less time to dodge the next obstacle. The rocket keeps accelerating even if you brake. One hit ends the 2,200-meter run.
 - Race a mounted knight on a torchlit bridge and a T. rex on the jungle floor. Follow their line or pass them. The red brackets mark dangerous carriages, boulders and newborn stars. After the last star, the rocket surges into darkness before the victory dance.
 

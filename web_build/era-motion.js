@@ -1,5 +1,5 @@
 import { glow } from './lighting.js?v=10';
-import { drawTerrain, scaleAt, screenX, screenY } from './warp-road.js?v=26';
+import { drawTerrain, scaleAt, screenX, screenY } from './warp-road.js?v=27';
 
 const TAU = Math.PI * 2;
 
@@ -88,8 +88,13 @@ function heaven(ctx, time, m) {
         const r = 52 + ((i * 37 + m * 0.68) % 193) ** 2 / 56;
         const x = 640 + Math.cos(angle) * r, y = 190 + Math.sin(angle) * r;
         if (x > 917 && y < 485) continue;
-        ctx.fillStyle = '#fff9eaac';
-        ctx.fillRect(x, y, r / 225, r / 225);
+        const trail = m ? .13 * (r / 720) : 0;
+        ctx.strokeStyle = '#fff9eaac';
+        ctx.lineWidth = Math.max(.7, r / 310);
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + (640 - x) * trail + 1, y + (190 - y) * trail);
+        ctx.stroke();
     }
 }
 
@@ -101,33 +106,35 @@ export function drawLandscape(ctx, art, era, progress, meters, time, steer, redu
     const p = reduced ? 0.5 : progress;
     const parallax = reduced ? 0 : steer * 0.065;
     const zoom = p * (era === 'genesis' ? 36 : 94);
+    // Bring the foreground closer to the street camera's depth. Keep the
+    // longer sight line for the hazards, which use true course distance.
+    const travel = reduced ? meters : meters * 2;
     if (bg.naturalWidth) ctx.drawImage(bg, -14 - zoom / 2 - parallax, -8 - zoom * 0.24,
         1308 + zoom, 736 + zoom * 0.5625);
     if (era === 'genesis') {
-        heaven(ctx, t, reduced ? 0 : meters);
+        heaven(ctx, t, reduced ? 0 : travel);
         return;
     }
     const dino = era === 'valley';
-    if (!dino && !reduced) flyBy(ctx, meters);
+    if (!dino && !reduced) flyBy(ctx, travel);
     const ground = ctx.createLinearGradient(0, 321, 0, 704);
     ground.addColorStop(0, '#13092100');
     ground.addColorStop(0.65, dino ? '#321628dc' : '#031427e8');
     ground.addColorStop(1, '#06081aff');
     ctx.fillStyle = ground;
     ctx.fillRect(0, 321, 1280, 399);
+    drawTerrain(ctx, terrain, travel, t);
     if (dino) {
-        drawTerrain(ctx, terrain, meters, t);
         for (let i = 0; i < 3; i++) {
             pterosaur(ctx, 1220 - (t * 106 + i * 382) % 1280, 112 + i * 34 + Math.sin(t * 2 + i) * 25,
                 0.54 + i * 0.44, t * 6 + i);
         }
         glow(ctx, 995, 112, 241, 174, '#ff551c', 0.41 + 0.08 * Math.sin(t * 7));
     }
-    if (!dino) drawTerrain(ctx, terrain, meters, t);
     // Fast nearby sparks and leaves blow past the slower galloping figures.
     if (reduced) return;
     for (let i = 0; i < 52; i++) {
-        const a = ((meters + i * 31) % 127) / 127;
+        const a = ((travel + i * 31) % 127) / 127;
         const s = a * a;
         const x = 640 + (i % 2 ? -1 : 1) * (200 + 624 * s + (i * 171 % 143));
         const y = 199 + s * (i * 391 % 1100 - 315) + (i * 21 % 217);

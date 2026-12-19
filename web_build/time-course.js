@@ -5,7 +5,7 @@ export const RUN_METERS = 2200;
 const LAST_STAR = 2080;
 export const ERAS = [
     { at: 0, name: 'OKEECHOBEE RD', color: '#4eeaff' },
-    { opensAt: 0, at: 52, name: 'MEDIEVAL FOREST', color: '#65ffc7', art: 'kingdom', hazard: 'carriage', racer: 'gallop' },
+    { opensAt: 0, at: 72, name: 'MEDIEVAL FOREST', color: '#65ffc7', art: 'kingdom', hazard: 'carriage', racer: 'gallop' },
     { opensAt: 625, at: 700, name: 'CRETACEOUS', color: '#ff9949', art: 'valley', hazard: 'rock', racer: 'pursuit' },
     { opensAt: 1352, at: 1440, name: 'THE BIG BANG', color: '#efacff', art: 'genesis', hazard: 'star' }
 ];
@@ -83,10 +83,10 @@ export function racerAt(course, era, meters) {
     return { x, lead, distance, name: era.racer };
 }
 
-export const NOS_READY = 5;
-const AUTO_START = 6.25;
-const IGNITION_DELAY = 1.28;
-const COUGHS = [0, .23, .56];
+export const NOS_READY = 2.8;
+const AUTO_START = 3.9;
+const IGNITION_DELAY = .96;
+const COUGHS = [0, .19, .43];
 
 export function equipRocket(car) {
     car.alienRocket = true;
@@ -117,6 +117,16 @@ function tryIgnition(f, shift, dt) {
     return age >= IGNITION_DELAY;
 }
 
+// Both cars launch together. A short lead changes hands as the rival
+// shifts gears, without a separate speed limiter slowing the rival down.
+export function dragSpeed(car, dt, flight) {
+    const { elapsed, puffAt } = flight;
+    const pace = 860 + 220 * Math.min(1, elapsed / 4);
+    const dip = Math.max(0, 1 - (elapsed - puffAt) / .14);
+    const offset = car.isAI ? 59 * Math.cos(elapsed * 2.5) : -82 * dip;
+    return Math.min(car.getSpeed() + dt * 4700, pace + offset);
+}
+
 export function updateRocket(car, dt, shift) {
     const f = car.flight;
     f.elapsed += dt;
@@ -125,26 +135,22 @@ export function updateRocket(car, dt, shift) {
         car.blocked = false;
         f.originY = car.y;
         car.game.finishLineY = car.y - RUN_METERS * PIXELS_PER_METER;
-        car.steerPower = 3350;
-        car.maxSteerSpeed = 430;
+        car.steerPower = 5800;
+        car.maxSteerSpeed = 595;
     }
     car.isAccelerating = true;
     car.isBoosting = f.locked;
     car.isBraking = false;
-    if (!f.locked) {
-        // Little dips in power, not a working boost. Recover between coughs.
-        const dip = Math.max(0, 1 - (f.elapsed - f.puffAt) / .17);
-        return Math.min(620 - 59 * dip, car.getSpeed() + dt * 1950);
-    }
+    if (!f.locked) return dragSpeed(car, dt, f);
 
     // The two later portals permanently add thrust. The speed keeps rising
     // between them, including the final runaway after the last dodge.
     const progress = f.meters / RUN_METERS;
     const surge = Math.max(0, (f.meters - LAST_STAR) / (RUN_METERS - LAST_STAR));
     const through = gate => smooth((f.meters - gate.opensAt) / (gate.at - gate.opensAt));
-    const target = 1440 + progress * (1020 + 255 * progress)
-        + 180 * through(PORTALS[1]) + 270 * through(PORTALS[2]) + 1280 * surge * surge;
-    return Math.min(target, Math.max(1110, car.getSpeed()) + dt * (1650 + 5200 * surge));
+    const target = 2030 + progress * (1090 + 230 * progress)
+        + 200 * through(PORTALS[1]) + 285 * through(PORTALS[2]) + 1630 * surge * surge;
+    return Math.min(target, Math.max(1800, car.getSpeed()) + dt * (2850 + 8600 * surge));
 }
 
 export function updateTimeRun(game) {

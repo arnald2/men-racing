@@ -1,17 +1,17 @@
 // --- main.js ---
-import { selectMusic, rocketDrop, sputter } from './music.js?v=26';
+import { selectMusic, rocketDrop, sputter } from './music.js?v=27';
 import { drawSurge } from './surge.js?v=26';
 import { shopsForBlock, paintShops, paintFoodTruck, streetSigns } from './roadside.js?v=21';
-import { StreetRun } from './street-run.js?v=26';
-import { drawMenu, menuHit } from './menu.js?v=26';
-import { createCourse, equipRocket, updateTimeRun, DRAG_CAR_WIDTH, laneOffset, RUN_METERS, PIXELS_PER_METER } from './time-course.js?v=26';
-import { TimeRun, drawPrologue, prologueHit, loadTimeArt } from './time-art.js?v=26';
+import { StreetRun } from './street-run.js?v=27';
+import { drawMenu, menuHit } from './menu.js?v=27';
+import { createCourse, equipRocket, updateTimeRun, DRAG_CAR_WIDTH, laneOffset, RUN_METERS, PIXELS_PER_METER } from './time-course.js?v=27';
+import { TimeRun, drawPrologue, prologueHit, loadTimeArt } from './time-art.js?v=27';
 import { glow, lightStreet, makeRoad, reflect } from './lighting.js?v=10';
 import { CAR_TYPES, randRange, clamp } from './utils.js?v=7';
 import { Input } from './input.js?v=8';
 import { PHYSICS_STEP } from './motion.js?v=26';
 import { resolveRacerContact } from './contact.js?v=10';
-import { Car } from './car.js?v=26';
+import { Car } from './car.js?v=27';
 import { AIController } from './ai.js?v=26';
 import { ParticleSystem } from './particles.js?v=10';
 import {
@@ -69,8 +69,8 @@ class Game {
                 this.toggleCamera();
             } else if (event.key === '2' && (this.gameState === 'MENU' || this.canAdvance())) {
                 this.showPrologue();
-            } else if (this.gameState === 'PROLOGUE' && event.key === 'Enter') {
-                this.startRace(2);
+            } else if (event.key === 'Enter' && (this.gameState === 'PROLOGUE' || this.raceFinished)) {
+                this.startRace();
             } else if (this.level === 2 && this.raceStarted && !this.raceFinished && event.key === 'Shift') {
                 if (!this.car1.flight.locked) this.car1.flight.tapped = true;
             } else if (this.level === 2 && event.key === 'Escape') {
@@ -214,7 +214,6 @@ class Game {
             this.car1.width = this.car2.width = DRAG_CAR_WIDTH;
             this.car1.x = 640 + laneOffset(1) - DRAG_CAR_WIDTH / 2;
             this.car2.x = 640 + laneOffset(2) - DRAG_CAR_WIDTH / 2;
-            this.car2.maxSpeed = 535;
             equipRocket(this.car1);
             this.generateEnvironment();
             this.timeRun = new TimeRun(this);
@@ -705,12 +704,7 @@ class Game {
             if (Input.isPressed('m')) this.returnToMenu();
             return;
         }
-        // Restart or Switch Character Logic (Finished State)
         if (this.gameState === 'FINISHED' || this.raceFinished) {
-            if (Input.isPressed('enter')) {
-                this.startRace();
-                return;
-            }
             if (Input.isPressed('m') || Input.isPressed('escape')) {
                 this.returnToMenu();
                 return;
@@ -740,7 +734,7 @@ class Game {
 
         // Countdown
         if (this.gameState === 'RACING' && !this.raceStarted && !this.raceFinished) {
-            this.countdownTime -= this.level === 2 ? 2 * dt : dt;
+            this.countdownTime -= this.level === 2 ? 2.5 * dt : dt;
             if (this.countdownTime <= 0) {
                 this.raceStarted = true;
                 this.ui.centerMsg.textContent = "";
@@ -758,11 +752,8 @@ class Game {
             if (previousPuff !== this.car1.flight.puffAt) sputter();
             if (!wasBoosting && this.car1.flight.locked) rocketDrop();
             if (this.car2) {
-                const { locked, elapsed } = this.car1.flight;
-                this.car2.baseAcceleration = elapsed < .42 ? 2550 : 1575;
-                this.car2.aiAccelerate = true;
                 this.car2.update(dt);
-                if (!locked) resolveRacerContact(this.car1, this.car2);
+                if (!this.car1.flight.locked) resolveRacerContact(this.car1, this.car2);
             }
             if (this.raceStarted) updateTimeRun(this);
             return;

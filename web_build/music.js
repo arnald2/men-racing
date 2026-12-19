@@ -49,6 +49,29 @@ export function sputter() {
     enginePulse(240, 47, .105, .048, 'sawtooth');
 }
 
+// A short crack that rolls off into a low rumble. Reuse the sample on retry.
+let blast;
+function ignitionBoom() {
+    if (!effects || audio.state !== 'running') return;
+    if (!blast) {
+        const rate = audio.sampleRate;
+        blast = audio.createBuffer(1, Math.floor(rate * .8), rate);
+        const samples = blast.getChannelData(0);
+        let rumble = 0;
+        for (let i = 0; i < samples.length; i++) {
+            const t = i / rate;
+            const noise = Math.random() * 2 - 1;
+            rumble += (noise - rumble) * (1 - Math.exp(-900 / rate));
+            samples[i] = (.17 * noise * Math.exp(-25 * t) + 1.2 * rumble * Math.exp(-6 * t))
+                * Math.min(1, t * 500);
+        }
+    }
+    const source = audio.createBufferSource();
+    source.buffer = blast;
+    source.connect(effects);
+    source.start();
+}
+
 function showState(state) {
     label.textContent = state;
     button.setAttribute('aria-pressed', String(!track.paused && !track.error));
@@ -82,7 +105,8 @@ export function selectMusic(level) {
 const drops = [15.484, 52.548];
 export function rocketDrop() {
     if (song !== alien || track.paused || track.error || !track.readyState) return;
-    enginePulse(172, 34, .66, .21, 'sine');
+    ignitionBoom();
+    enginePulse(128, 30, .85, .21, 'sine');
     enginePulse(96, 960, .86, .07, 'triangle');
     track.currentTime = drops[drop];
     drop = (drop + 1) % drops.length;

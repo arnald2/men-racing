@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCourse, equipRocket, updateRocket, updateTimeRun, racerAt, eraAt, laneOffset, visibleHazard,
+import { createCourse, dragSpeed, equipRocket, updateRocket, updateTimeRun, racerAt, eraAt, laneOffset, visibleHazard,
     yearsAgo, ERAS, PORTALS, PIXELS_PER_METER, DRAG_CAR_WIDTH, HAZARD_HALF_WIDTH, RUN_METERS } from '../web_build/time-course.js';
 import { nextLateralSpeed, PHYSICS_STEP as dt } from '../web_build/motion.js';
 
@@ -34,12 +34,28 @@ function launch(car, shift = false, brake = false) {
     assert.ok(car.flight.locked);
 }
 
-test('Okeechobee reaches racing speed immediately on gas while NOS stays off', () => {
+test('Okeechobee reaches 200 mph in a quarter second while NOS stays off', () => {
     const car = setup();
-    for (let i = 0; i < 20; i++) tick(car);
-    assert.ok(car.getSpeed() * .24 >= 145);
+    for (let i = 0; i < 15; i++) tick(car);
+    assert.ok(car.getSpeed() * .24 >= 200);
     assert.ok(car.y < 500);
     assert.equal(car.isBoosting, false);
+});
+
+test('The rival trades the lead and stays alongside until the rocket fires', () => {
+    const car = setup();
+    const rival = { isAI: true, speed: 0, y: car.y, getSpeed() { return this.speed; } };
+    const gaps = [];
+    while (!car.flight.locked && car.flight.elapsed < 5) {
+        tick(car);
+        rival.speed = dragSpeed(rival, dt, car.flight);
+        rival.y -= rival.speed * dt;
+        if (!car.flight.locked) gaps.push((rival.y - car.y) / PIXELS_PER_METER);
+    }
+    assert.ok(car.flight.locked);
+    assert.ok(Math.min(...gaps) < -.5 && Math.max(...gaps) > .5);
+    assert.ok(gaps.every(gap => Math.abs(gap) < 3));
+    assert.ok(car.speed > rival.speed * 1.6);
 });
 
 test('Early, held and buffered Shift cough immediately without giving a normal boost', () => {
@@ -51,13 +67,13 @@ test('Early, held and buffered Shift cough immediately without giving a normal b
         tick(car, !tap);
         assert.equal(car.flight.puffAt, car.flight.elapsed);
         assert.ok(car.speed < speed);
-        for (let n = 0; n < 238; n++) {
+        for (let n = 0; n < 105; n++) {
             tick(car, held);
             assert.ok(!car.isBoosting && car.flight.misfireAt === null);
             assert.equal(car.flight.meters, 0);
         }
         launch(car, held);
-        assert.ok(car.flight.elapsed >= 6.2 && car.flight.elapsed < 6.4);
+        assert.ok(car.flight.elapsed >= 3.76 && car.flight.elapsed < 3.81);
     }
 });
 
@@ -71,42 +87,44 @@ test('An unattended run coughs three times, pauses and ignites even with the bra
             assert.equal(car.isBoosting, car.flight.locked);
         }
         assert.equal(puffs.size, 3);
-        assert.ok(car.flight.misfireAt >= 6.25);
-        assert.ok(car.flight.elapsed - car.flight.puffAt > .6);
-        assert.ok(car.flight.locked && car.flight.elapsed < 7.65);
+        assert.ok(car.flight.misfireAt >= 3.9);
+        assert.ok(car.flight.elapsed - car.flight.puffAt > .5);
+        assert.ok(car.flight.locked && car.flight.elapsed >= 4.86 && car.flight.elapsed < 4.91);
     }
 });
 
 test('An armed tap sputters, then ignites once even if the driver repeatedly presses Shift', () => {
     const car = setup();
-    for (let i = 0; i < 330; i++) tick(car);
+    for (let i = 0; i < 190; i++) tick(car);
     tick(car, true);
     const first = car.flight.misfireAt;
     assert.equal(car.flight.puffAt, first);
-    for (let i = 0; i < 76; i++) {
+    for (let i = 0; i < 57; i++) {
         tick(car, i % 2 === 0);
         assert.ok(!car.isBoosting && !car.flight.locked);
         assert.equal(car.flight.meters, 0);
-        assert.ok(car.speed <= 620);
+        assert.ok(car.speed <= 1080);
     }
     tick(car);
     assert.ok(car.isBoosting && car.flight.locked);
     assert.equal(car.flight.misfireAt, first);
     assert.equal(car.flight.originY, car.y + car.speed * dt);
     assert.equal(car.game.finishLineY, car.flight.originY - RUN_METERS * PIXELS_PER_METER);
-    assert.ok(car.flight.meters > 0 && car.flight.meters < 1);
+    assert.ok(car.flight.meters > 0 && car.flight.meters < 1.6);
 });
 
 test('After launch neither brakes nor Shift interrupt thrust or add heat', () => {
     const car = setup();
+    car.game.timeCourse.hazards = [];
     launch(car);
+    assert.ok(car.speed * .24 > 420);
     for (let i = 0; i < 125; i++) {
         const speed = car.speed;
         tick(car, i % 3 === 0, i % 2 === 0);
         assert.ok(car.speed >= speed && car.isBoosting && !car.isBraking);
         assert.equal(car.temperature, 0);
     }
-    assert.ok(car.speed > 1500);
+    assert.ok(car.speed > 2100);
 });
 
 test('The timeline always moves farther into the past, ending at the Big Bang', () => {
@@ -136,6 +154,7 @@ test('Each era gets faster and the final surge follows the last star', () => {
     const last = car.game.timeCourse.hazards.at(-1).meters;
     car.game.timeCourse.hazards = [];
     launch(car);
+    const ignition = car.flight.elapsed;
     let beforeSurge;
     for (let frame = 0; frame < 1800 && !car.hasFinished; frame++) {
         const previousSpeed = car.speed;
@@ -144,6 +163,7 @@ test('Each era gets faster and the final surge follows the last star', () => {
         if (car.flight.meters <= last) beforeSurge = car.speed;
     }
     assert.equal(car.hasFinished, true);
+    assert.ok(car.flight.elapsed - ignition < 16);
     assert.ok(car.speed > beforeSurge * 1.35);
 });
 
@@ -237,8 +257,8 @@ test('A driver reacting after 230 ms can still finish as the time to dodge shrin
     const mean = times => times.reduce((a, b) => a + b, 0) / times.length;
     assert.ok(mean(windows.carriage) > mean(windows.rock) + .25);
     assert.ok(mean(windows.rock) > mean(windows.star) + .15);
-    assert.ok(Math.min(...windows.star) >= .72);
-    assert.ok(car.speed > 2350);
+    assert.ok(Math.min(...windows.star) >= .6);
+    assert.ok(car.speed * .24 > 1200);
 });
 
 test('The horse and T. rex race on the course and pass through open gaps', () => {
