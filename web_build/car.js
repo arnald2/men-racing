@@ -1,5 +1,5 @@
 // --- car.js ---
-import { dragSpeed, updateRocket } from './time-course.js?v=27';
+import { dragSpeed, updateRocket } from './time-course.js?v=28';
 import { drawRocket } from './alien-rocket.js?v=18';
 import { carLight, glow, headlights, reflect } from './lighting.js?v=10';
 import { STREET_ACCELERATION, nextSpeed, nextLateralSpeed } from './motion.js?v=26';

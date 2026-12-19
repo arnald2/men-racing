@@ -2,11 +2,11 @@
 import { glow } from './lighting.js?v=10';
 import { drawSurge } from './surge.js?v=26';
 import { clamp, CAR_TYPES } from './utils.js?v=7';
-import { PIXELS_PER_METER, ERAS, PORTALS, RUN_METERS, DRAG_CAR_WIDTH, NOS_READY, eraAt, yearsAgo } from './time-course.js?v=27';
-import { makeTerrain, drawCourse, ROAD_SCALE, screenX, drawSlipstream } from './warp-road.js?v=27';
+import { PIXELS_PER_METER, ERAS, PORTALS, RUN_METERS, DRAG_CAR_WIDTH, NOS_READY, eraAt, yearsAgo } from './time-course.js?v=28';
+import { makeTerrain, drawCourse, ROAD_SCALE, screenX, drawSlipstream } from './warp-road.js?v=28';
 import { scaleAt } from './street-camera.js?v=25';
 import { loadShops, drawBlock, pavement, drawPavement } from './street-surfaces.js?v=25';
-import { drawLandscape } from './era-motion.js?v=27';
+import { drawLandscape } from './era-motion.js?v=28';
 
 const TAU = Math.PI * 2;
 const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -379,7 +379,7 @@ function roofRocket(ctx, car, t) {
     if (car.isBoosting) {
         // Steering bends the wake while the nozzle stays bolted to the car.
         const tail = car.velocity.x * -0.19;
-        const thrust = clamp((car.getSpeed() - 1800) / 2050, 0, 1);
+        const thrust = clamp((car.getSpeed() - 1800) / 2050, 0, 1.32);
         const blast = reduce?.matches ? 0 : Math.max(0, 1 - car.flight.meters / PORTALS[0].at) ** 2;
         const size = 193 + 86 * thrust + 112 * blast;
         glow(ctx,0,0,66,53,'#31afff',0.85);

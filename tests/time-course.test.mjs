@@ -163,7 +163,7 @@ test('Each era gets faster and the final surge follows the last star', () => {
         if (car.flight.meters <= last) beforeSurge = car.speed;
     }
     assert.equal(car.hasFinished, true);
-    assert.ok(car.flight.elapsed - ignition < 16);
+    assert.ok(car.flight.elapsed - ignition < 14);
     assert.ok(car.speed > beforeSurge * 1.35);
 });
 
@@ -231,7 +231,7 @@ test('Both sides of a wide obstacle allow a clean pass just outside its edge', (
     }
 });
 
-test('A driver reacting after 230 ms can still finish as the time to dodge shrinks', () => {
+test('A driver reacting after 250 ms can still finish as the time to dodge shrinks', () => {
     const car = setup();
     launch(car);
     const rows = [...new Set(car.game.timeCourse.hazards.map(h => h.meters))];
@@ -248,7 +248,7 @@ test('A driver reacting after 230 ms can still finish as the time to dodge shrin
         }
         const target = 640 + laneOffset(route[i]);
         const dx = target - car.x - car.width / 2 - (car.vx || 0) * 0.07;
-        const steer = seen === i && (frame - firstFrame) * dt >= .23 && Math.abs(dx) > 9 ? Math.sign(dx) : 0;
+        const steer = seen === i && (frame - firstFrame) * dt >= .25 && Math.abs(dx) > 9 ? Math.sign(dx) : 0;
         tick(car, false, false, steer);
         assert.ok(!car.hasExploded, 'hit obstacle ' + i);
         if (h && car.flight.meters >= rows[i]) windows[h.kind].push((frame - firstFrame) * dt);
@@ -257,8 +257,10 @@ test('A driver reacting after 230 ms can still finish as the time to dodge shrin
     const mean = times => times.reduce((a, b) => a + b, 0) / times.length;
     assert.ok(mean(windows.carriage) > mean(windows.rock) + .25);
     assert.ok(mean(windows.rock) > mean(windows.star) + .15);
-    assert.ok(Math.min(...windows.star) >= .6);
-    assert.ok(car.speed * .24 > 1200);
+    // Leave half a second for the tightest dodge, including the driver's reaction.
+    const tightest = Math.min(...windows.star);
+    assert.ok(tightest >= .5 && tightest <= .55);
+    assert.ok(car.speed * .24 > 1500);
 });
 
 test('The horse and T. rex race on the course and pass through open gaps', () => {

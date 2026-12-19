@@ -1,7 +1,7 @@
 // All three eras share a vanishing point and front bumper (z = 0).
 import { glow } from './lighting.js?v=10';
 import { clamp } from './utils.js?v=7';
-import { HAZARD_HALF_WIDTH, laneOffset, racerAt, visibleHazard } from './time-course.js?v=27';
+import { HAZARD_HALF_WIDTH, laneOffset, racerAt, visibleHazard } from './time-course.js?v=28';
 
 const HORIZON = 176;
 export const scaleAt = z => 40 / (40 + z);
@@ -323,8 +323,8 @@ export function drawCourse(ctx, meters, course, era, art, t) {
 }
 
 export function drawSlipstream(ctx, m, color, speed, horizon = HORIZON) {
-    const amount = clamp((speed - 650) / 3300, 0, 1);
-    const count = 58 + Math.floor(amount * 110);
+    const amount = clamp((speed - 650) / 3300, 0, 1.18);
+    const count = 58 + Math.floor(Math.min(1, amount) * 110);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (let n = 0; n < count; n++) {

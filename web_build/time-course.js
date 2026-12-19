@@ -143,14 +143,15 @@ export function updateRocket(car, dt, shift) {
     car.isBraking = false;
     if (!f.locked) return dragSpeed(car, dt, f);
 
-    // The two later portals permanently add thrust. The speed keeps rising
-    // between them, including the final runaway after the last dodge.
+    // Each portal adds permanent thrust on top of the rising baseline.
+    // Save the final runaway for the stretch after the last dodge.
     const progress = f.meters / RUN_METERS;
     const surge = Math.max(0, (f.meters - LAST_STAR) / (RUN_METERS - LAST_STAR));
     const through = gate => smooth((f.meters - gate.opensAt) / (gate.at - gate.opensAt));
-    const target = 2030 + progress * (1090 + 230 * progress)
-        + 200 * through(PORTALS[1]) + 285 * through(PORTALS[2]) + 1630 * surge * surge;
-    return Math.min(target, Math.max(1800, car.getSpeed()) + dt * (2850 + 8600 * surge));
+    const target = 2030 + progress * (1310 + 230 * progress)
+        + 200 * through(PORTALS[0]) + 370 * through(PORTALS[1]) + 425 * through(PORTALS[2])
+        + 2000 * surge * surge;
+    return Math.min(target, Math.max(1800, car.getSpeed()) + dt * (2850 + 12000 * surge));
 }
 
 export function updateTimeRun(game) {
