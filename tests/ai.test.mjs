@@ -127,3 +127,17 @@ test('Flat-out cruising sustains 95 mph and NOS can still more than double it', 
     for (let i=0; i<60; i++) speed = nextSpeed(car, speed, PHYSICS_STEP, true, false, true);
     assert.ok(speed > 2 * cruise);
 });
+
+test('Both drivers gain pace down W 49th and the rival still uses NOS at the faster cruise', () => {
+    const { car, game, ai, player } = setup();
+    game.level = 1;
+    const start = cruiseSpeed(car);
+    const boost = () => nextSpeed(car, 1100, PHYSICS_STEP, true, false, true);
+    const launch = boost();
+    car.y = game.finishLineY + 1500;
+    const late = cruiseSpeed(car);
+    assert.ok(late > start * 1.1);
+    assert.ok(boost() > launch * 1.1);
+    car.velocity.y = -late;
+    assert.equal(ai.wantsBoost(player), true);
+});

@@ -42,51 +42,56 @@ test('Okeechobee reaches racing speed immediately on gas while NOS stays off', (
     assert.equal(car.isBoosting, false);
 });
 
-test('The opening race lasts five seconds even if Shift is already held or tapped', () => {
-    for (const [tap, shift, brake] of [[true,false,false], [false,true,false], [false,true,true]]) {
+test('Early, held and buffered Shift cough immediately without giving a normal boost', () => {
+    for (const [tap, held] of [[true, false], [false, true], [false, false]]) {
         const car = setup();
+        for (let n = 0; n < 60; n++) tick(car);
+        const speed = car.speed;
         car.flight.tapped = tap;
-        for (let i = 0; i < 299; i++) {
-            tick(car, shift, brake);
-            assert.ok(!car.isBoosting && !car.flight.locked);
+        tick(car, !tap);
+        assert.equal(car.flight.puffAt, car.flight.elapsed);
+        assert.ok(car.speed < speed);
+        for (let n = 0; n < 238; n++) {
+            tick(car, held);
+            assert.ok(!car.isBoosting && car.flight.misfireAt === null);
             assert.equal(car.flight.meters, 0);
         }
-        tick(car, shift, brake);
-        tick(car, shift, brake);
-        assert.ok(car.isBoosting && !car.flight.auto);
-        launch(car, shift, brake);
-        assert.ok(car.flight.elapsed >= 6.1 && car.flight.elapsed < 6.9);
+        launch(car, held);
+        assert.ok(car.flight.elapsed >= 6.2 && car.flight.elapsed < 6.4);
     }
 });
 
-test('With no input the starter fires once, then the engine sputters before lock', () => {
+test('An unattended run coughs three times, pauses and ignites even with the brakes held', () => {
     for (const brake of [false, true]) {
         const car = setup();
-        for (let n = 0; n < 374; n++) tick(car, false, brake);
-        assert.equal(car.isBoosting, false);
-        for (let n = 0; n < 3; n++) tick(car, false, brake);
-        assert.ok(car.flight.auto && car.isBoosting);
-        launch(car, false, brake);
-        assert.ok(car.flight.elapsed >= 7.4 && car.flight.elapsed < 7.8);
+        const puffs = new Set();
+        for (let i = 0; i < 480 && !car.flight.locked; i++) {
+            tick(car, false, brake);
+            if (Number.isFinite(car.flight.puffAt)) puffs.add(car.flight.puffAt);
+            assert.equal(car.isBoosting, car.flight.locked);
+        }
+        assert.equal(puffs.size, 3);
+        assert.ok(car.flight.misfireAt >= 6.25);
+        assert.ok(car.flight.elapsed - car.flight.puffAt > .6);
+        assert.ok(car.flight.locked && car.flight.elapsed < 7.65);
     }
 });
 
-test('A fresh NOS tap fires immediately once ready. A second tap cannot cancel the cutoff', () => {
+test('An armed tap sputters, then ignites once even if the driver repeatedly presses Shift', () => {
     const car = setup();
     for (let i = 0; i < 330; i++) tick(car);
     tick(car, true);
-    assert.ok(car.isBoosting);
-    for (let i = 0; i < 40; i++) tick(car);
-    assert.ok(car.flight.cutoff && !car.isBoosting);
-    const speed = car.speed;
-    for (let i = 0; i < 22; i++) {
-        tick(car, true);
+    const first = car.flight.misfireAt;
+    assert.equal(car.flight.puffAt, first);
+    for (let i = 0; i < 76; i++) {
+        tick(car, i % 2 === 0);
         assert.ok(!car.isBoosting && !car.flight.locked);
         assert.equal(car.flight.meters, 0);
+        assert.ok(car.speed <= 620);
     }
-    assert.ok(car.speed < speed);
-    launch(car, true);
-    assert.ok(car.flight.elapsed - car.flight.cutoff >= .6);
+    tick(car);
+    assert.ok(car.isBoosting && car.flight.locked);
+    assert.equal(car.flight.misfireAt, first);
     assert.equal(car.flight.originY, car.y + car.speed * dt);
     assert.equal(car.game.finishLineY, car.flight.originY - RUN_METERS * PIXELS_PER_METER);
     assert.ok(car.flight.meters > 0 && car.flight.meters < 1);
@@ -206,20 +211,33 @@ test('Both sides of a wide obstacle allow a clean pass just outside its edge', (
     }
 });
 
-test('The solo course can be completed using steering at full rocket speed', () => {
+test('A driver reacting after 230 ms can still finish as the time to dodge shrinks', () => {
     const car = setup();
     launch(car);
     const rows = [...new Set(car.game.timeCourse.hazards.map(h => h.meters))];
-    const route = [2, 1, 0, 2, 1, 2, 1, 0, 2, 1, 2, 1, 2, 3];
+    const route = [2, 1, 0, 2, 1, 2, 3, 1, 2, 1, 2, 3, 1, 2];
+    let seen = -1, firstFrame;
+    const windows = {carriage: [], rock: [], star: []};
     for (let frame = 0; frame < 1800 && !car.hasFinished; frame++) {
         const i = rows.findIndex(m => m > car.flight.meters);
+        const h = car.game.timeCourse.hazards[i];
+        const visible = visibleHazard(car.game.timeCourse, ERAS[eraAt(car.flight.meters)], car.flight.meters);
+        if (h && h === visible && i !== seen) {
+            firstFrame = frame;
+            seen = i;
+        }
         const target = 640 + laneOffset(route[i]);
         const dx = target - car.x - car.width / 2 - (car.vx || 0) * 0.07;
-        const steer = rows[i] - car.flight.meters < 88 && Math.abs(dx) > 9 ? Math.sign(dx) : 0;
+        const steer = seen === i && (frame - firstFrame) * dt >= .23 && Math.abs(dx) > 9 ? Math.sign(dx) : 0;
         tick(car, false, false, steer);
-        assert.ok(!car.hasExploded);
+        assert.ok(!car.hasExploded, 'hit obstacle ' + i);
+        if (h && car.flight.meters >= rows[i]) windows[h.kind].push((frame - firstFrame) * dt);
     }
     assert.equal(car.game.winner, car.game.playerDriver);
+    const mean = times => times.reduce((a, b) => a + b, 0) / times.length;
+    assert.ok(mean(windows.carriage) > mean(windows.rock) + .25);
+    assert.ok(mean(windows.rock) > mean(windows.star) + .15);
+    assert.ok(Math.min(...windows.star) >= .72);
     assert.ok(car.speed > 2350);
 });
 

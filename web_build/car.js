@@ -1,8 +1,8 @@
 // --- car.js ---
-import { updateRocket } from './time-course.js?v=25';
+import { updateRocket } from './time-course.js?v=26';
 import { drawRocket } from './alien-rocket.js?v=18';
 import { carLight, glow, headlights, reflect } from './lighting.js?v=10';
-import { STREET_ACCELERATION, nextSpeed, nextLateralSpeed } from './motion.js?v=25';
+import { STREET_ACCELERATION, nextSpeed, nextLateralSpeed } from './motion.js?v=26';
 import { randRange, clamp } from './utils.js?v=7';
 import { ParticleSystem } from './particles.js?v=10';
 import { Input } from './input.js?v=8';
@@ -159,7 +159,7 @@ export class Car {
 
         let speed;
         if (this.alienRocket) {
-            speed = updateRocket(this, dt, wantsBoost, isBraking);
+            speed = updateRocket(this, dt, wantsBoost);
             isBraking = this.isBraking;
             isAccelerating = this.isAccelerating;
         } else {

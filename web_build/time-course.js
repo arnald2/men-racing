@@ -1,5 +1,5 @@
-// Level 2 uses the first failed NOS shutoff as the origin of the course.
-// A long or short opening burst must leave exactly the same reaction distance.
+// Rocket ignition starts the solo course. The timing of the first NOS
+// attempt must not change the distance to the first obstacle.
 export const PIXELS_PER_METER = 20;
 export const RUN_METERS = 2200;
 const LAST_STAR = 2080;
@@ -38,9 +38,9 @@ export function createCourse() {
     // A single wide object straddles two adjacent lanes. Give the local
     // racer an open lane at each crossing. The animal is safe to pass.
     for (const [meters, lane, passingLane] of [
-        [204, .5, 3], [315, 2.5, 1], [413, 1.5, 0], [510, .5, 2], [600, 2.5, 1],
-        [843, .5, 2], [965, 2.5, 1], [1090, 1.5, 0], [1215, .5, 2], [1340, 2.5, 1],
-        [1580, .5], [1740, 2.5], [1910, .5], [LAST_STAR, 1.5]
+        [204, .5, 3], [338, 2.5, 1], [470, 1.5, 0], [600, .5, 2],
+        [843, 2.5, 1], [968, .5, 2], [1093, 1.5, 3], [1217, 2.5, 1], [1340, .5, 2],
+        [1580, 2.5], [1705, .5], [1830, 1.5], [1955, 2.5], [LAST_STAR, .5]
     ]) {
         const era = ERAS[eraAt(meters)];
         if (era.racer) routes[era.racer].push({ meters, x: laneOffset(passingLane) });
@@ -50,7 +50,7 @@ export function createCourse() {
 }
 
 // Show just one threat at a time, including the last few meters as it
-// passes the front bumper. Space the later objects farther apart at speed.
+// passes the front bumper. Later eras give less time between dodges.
 export function visibleHazard(course, era, meters) {
     return course.hazards.find(obj => obj.kind === era.hazard &&
         obj.meters > meters - 9 && obj.meters <= meters + 166);
@@ -84,57 +84,67 @@ export function racerAt(course, era, meters) {
 }
 
 export const NOS_READY = 5;
-const AUTO_BURST = 6.25;
-const MISFIRE = 0.6;
+const AUTO_START = 6.25;
+const IGNITION_DELAY = 1.28;
+const COUGHS = [0, .23, .56];
 
 export function equipRocket(car) {
     car.alienRocket = true;
-    car.flight = { elapsed: 0, burst: 0, cutoff: 0, auto: false, locked: false, tapped: false, meters: 0 };
+    car.flight = {
+        elapsed: 0, meters: 0, locked: false, held: false, tapped: false,
+        requested: false, misfireAt: null, puffAt: -Infinity
+    };
 }
 
-export function updateRocket(car, dt, shift, brake) {
+// A short press between two ticks, a held key and the automatic starter
+// all use the same igniter. Repeated presses cannot postpone ignition.
+function tryIgnition(f, shift, dt) {
+    const pressed = f.tapped || (shift && !f.held);
+    f.tapped = false;
+    f.held = shift;
+    if (f.misfireAt === null) {
+        if (pressed) {
+            f.requested = true;
+            if (f.elapsed - f.puffAt >= .18) f.puffAt = f.elapsed;
+        }
+        if (f.elapsed < (f.requested ? NOS_READY : AUTO_START)) return false;
+        f.misfireAt = f.elapsed;
+    }
+    const age = f.elapsed - f.misfireAt;
+    for (const at of COUGHS) {
+        if (age >= at && age - dt < at && f.elapsed - f.puffAt >= .15) f.puffAt = f.elapsed;
+    }
+    return age >= IGNITION_DELAY;
+}
+
+export function updateRocket(car, dt, shift) {
     const f = car.flight;
     f.elapsed += dt;
-    if (!f.locked && f.cutoff) {
-        // The first burst dies completely. The second ignition is uncommanded.
-        if (f.elapsed - f.cutoff >= MISFIRE) {
-            f.locked = true;
-            car.blocked = false;
-            f.originY = car.y;
-            car.game.finishLineY = car.y - RUN_METERS * PIXELS_PER_METER;
-            car.steerPower = 3350;
-            car.maxSteerSpeed = 430;
-        }
-    } else if (!f.locked) {
-        // Keep even a one-tick input through the opening drag race.
-        if (shift) f.tapped = true;
-        if (!f.burst && f.elapsed >= NOS_READY && (f.tapped || f.elapsed >= AUTO_BURST)) {
-            f.auto = !f.tapped;
-            f.burst = dt;
-        } else if (f.burst) {
-            if (shift) f.auto = false;
-            const released = brake || (!f.auto && !shift);
-            if ((released && f.burst >= 0.55) || f.burst >= (f.auto ? 0.85 : 1.15)) {
-                f.cutoff = f.elapsed;
-                f.burst = 0;
-            } else {
-                f.burst += dt;
-            }
-        }
+    if (!f.locked && tryIgnition(f, shift, dt)) {
+        f.locked = true;
+        car.blocked = false;
+        f.originY = car.y;
+        car.game.finishLineY = car.y - RUN_METERS * PIXELS_PER_METER;
+        car.steerPower = 3350;
+        car.maxSteerSpeed = 430;
     }
     car.isAccelerating = true;
-    car.isBoosting = f.locked || f.burst > 0;
+    car.isBoosting = f.locked;
     car.isBraking = false;
     if (!f.locked) {
-        if (f.cutoff) return Math.max(620, car.getSpeed() - 640 * dt);
-        return Math.min(f.burst ? 1040 : 620, car.getSpeed() + dt * (f.burst ? 1800 : 1950));
+        // Little dips in power, not a working boost. Recover between coughs.
+        const dip = Math.max(0, 1 - (f.elapsed - f.puffAt) / .17);
+        return Math.min(620 - 59 * dip, car.getSpeed() + dt * 1950);
     }
 
-    // Build speed continuously, then let it run away past the last star.
+    // The two later portals permanently add thrust. The speed keeps rising
+    // between them, including the final runaway after the last dodge.
     const progress = f.meters / RUN_METERS;
     const surge = Math.max(0, (f.meters - LAST_STAR) / (RUN_METERS - LAST_STAR));
-    const target = 1460 + progress * (1150 + 230 * progress) + 1160 * surge * surge;
-    return Math.min(target, Math.max(1090, car.getSpeed()) + dt * (1550 + 4500 * surge));
+    const through = gate => smooth((f.meters - gate.opensAt) / (gate.at - gate.opensAt));
+    const target = 1440 + progress * (1020 + 255 * progress)
+        + 180 * through(PORTALS[1]) + 270 * through(PORTALS[2]) + 1280 * surge * surge;
+    return Math.min(target, Math.max(1110, car.getSpeed()) + dt * (1650 + 5200 * surge));
 }
 
 export function updateTimeRun(game) {

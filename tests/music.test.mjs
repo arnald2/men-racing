@@ -11,6 +11,16 @@ test('Soundtrack follows level changes only after opting in', async t => {
     button.blur = () => {};
     globalThis.document = { getElementById: () => button };
     globalThis.window = new EventTarget();
+    const effects = [];
+    const param = { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} };
+    window.AudioContext = class {
+        state = 'running';
+        currentTime = 0;
+        createGain() { return { gain: { ...param }, connect: node => node }; }
+        createOscillator() {
+            return { frequency: param, connect: node => node, start() { effects.push(this.type); }, stop() {} };
+        }
+    };
     const audio = new EventTarget();
     const requests = [];
     Object.defineProperty(audio, 'src', { set(url) { requests.push(url); } });
@@ -30,26 +40,33 @@ test('Soundtrack follows level changes only after opting in', async t => {
         delete globalThis.window;
         delete globalThis.Audio;
     });
-    const { selectMusic, rocketDrop } = await import('../web_build/music.js');
+    const { selectMusic, rocketDrop, sputter } = await import('../web_build/music.js');
     const toggle = () => button.dispatchEvent(new Event('click'));
     selectMusic(2);
+    sputter();
     rocketDrop();
     selectMusic(1);
     assert.deepEqual(requests, []);
     assert.equal(audio.paused, true);
 
     toggle();
+    sputter();
+    assert.deepEqual(effects, []);
     assert.equal(label.textContent, 'El especulador');
     selectMusic(2);
     assert.equal(label.textContent, 'Sin Frenos');
     assert.equal(audio.volume, 0.25);
     assert.ok(audio.loop);
     assert.equal(attrs['aria-pressed'], 'true');
+    sputter();
     rocketDrop();
+    assert.deepEqual(effects, ['triangle', 'sawtooth', 'sine', 'triangle']);
     const first = audio.currentTime;
     assert.ok(first > 0);
     toggle();
+    sputter();
     rocketDrop();
+    assert.equal(effects.length, 4);
     assert.equal(audio.currentTime, first);
     window.dispatchEvent(Object.assign(new Event('keydown'), { key: 'R' }));
     assert.equal(audio.currentTime, first);

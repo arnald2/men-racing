@@ -11,6 +11,44 @@ let song = street;
 let loadedSong;
 let drop = 0;
 
+// Engine cues share the music switch. Unlock Web Audio only on a user
+// gesture, and keep music usable even in browsers without Web Audio.
+let audio, effects;
+function enableEffects() {
+    if (!window.AudioContext) return;
+    try {
+        audio ??= new window.AudioContext();
+        if (!effects) {
+            effects = audio.createGain();
+            effects.connect(audio.destination);
+        }
+        if (audio.state === 'suspended') audio.resume().catch(() => {});
+    } catch {
+        effects = null;
+    }
+}
+
+function enginePulse(startHz, endHz, duration, volume, type) {
+    if (!effects || audio.state !== 'running' || song !== alien || track.paused || track.error) return;
+    const start = audio.currentTime;
+    const tone = audio.createOscillator();
+    const envelope = audio.createGain();
+    tone.type = type;
+    tone.frequency.setValueAtTime(startHz, start);
+    tone.frequency.exponentialRampToValueAtTime(endHz, start + duration);
+    envelope.gain.setValueAtTime(0, start);
+    envelope.gain.linearRampToValueAtTime(volume, start + .009);
+    envelope.gain.exponentialRampToValueAtTime(.0001, start + duration);
+    tone.connect(envelope).connect(effects);
+    tone.start(start);
+    tone.stop(start + duration);
+}
+
+export function sputter() {
+    enginePulse(149, 31, .18, .14, 'triangle');
+    enginePulse(240, 47, .105, .048, 'sawtooth');
+}
+
 function showState(state) {
     label.textContent = state;
     button.setAttribute('aria-pressed', String(!track.paused && !track.error));
@@ -44,18 +82,29 @@ export function selectMusic(level) {
 const drops = [15.484, 52.548];
 export function rocketDrop() {
     if (song !== alien || track.paused || track.error || !track.readyState) return;
+    enginePulse(172, 34, .66, .21, 'sine');
+    enginePulse(96, 960, .86, .07, 'triangle');
     track.currentTime = drops[drop];
     drop = (drop + 1) % drops.length;
 }
 
 function toggleMusic() {
     if (!track.paused && !track.error) track.pause();
-    else playSong();
+    else {
+        enableEffects();
+        playSong();
+    }
 }
 
 track.addEventListener('play', () => showState('Loading…'));
-track.addEventListener('playing', () => showState(song.title));
-track.addEventListener('pause', () => showState('Music off'));
+track.addEventListener('playing', () => {
+    if (effects) effects.gain.value = 1;
+    showState(song.title);
+});
+track.addEventListener('pause', () => {
+    if (effects) effects.gain.value = 0;
+    showState('Music off');
+});
 track.addEventListener('error', () => showState('Retry music'));
 button.addEventListener('click', () => {
     toggleMusic();

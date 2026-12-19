@@ -1,9 +1,10 @@
 // W 49th St. All moving objects use the actual traffic and racer positions.
 import { clamp } from './utils.js?v=7';
+import { drawSurge } from './surge.js?v=26';
 import { glow, reflect, headlights } from './lighting.js?v=10';
 import { shopsForBlock, marquee } from './roadside.js?v=21';
-import { chaseImage, chaseCar, driverTag } from './time-art.js?v=25';
-import { PIXELS_PER_METER } from './time-course.js?v=25';
+import { chaseImage, chaseCar, driverTag } from './time-art.js?v=26';
+import { PIXELS_PER_METER } from './time-course.js?v=26';
 import { StreetCamera, scaleAt, floorAt, HORIZON, REAR } from './street-camera.js?v=25';
 import { loadShops, drawBlock, pavement, drawPavement } from './street-surfaces.js?v=25';
 
@@ -544,6 +545,9 @@ export class StreetRun {
         overhead(c,cam,g,this.atlas);
         headlights(c,player.x,player.y-41,.35);
         this.drawObjects(c,rear,t);
+        if (!reduced.matches && !g.raceFinished && g.boostAge < .35) {
+            drawSurge(c,640,HORIZON,g.boostAge/.35,cyan,.42);
+        }
         streaks(c,cam,dist);
         box(c,g.vignette,0,0,1280,720);
         if (!me.hasExploded) {

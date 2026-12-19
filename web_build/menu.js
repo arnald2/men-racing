@@ -1,4 +1,4 @@
-import { Car } from './car.js?v=25';
+import { Car } from './car.js?v=26';
 import { CAR_TYPES } from './utils.js?v=7';
 import { drawDriverPortrait } from './drivers.js?v=18';
 import { glow } from './lighting.js?v=10';

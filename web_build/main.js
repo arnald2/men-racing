@@ -1,17 +1,18 @@
 // --- main.js ---
-import { selectMusic, rocketDrop } from './music.js?v=20';
+import { selectMusic, rocketDrop, sputter } from './music.js?v=26';
+import { drawSurge } from './surge.js?v=26';
 import { shopsForBlock, paintShops, paintFoodTruck, streetSigns } from './roadside.js?v=21';
-import { StreetRun } from './street-run.js?v=25';
-import { drawMenu, menuHit } from './menu.js?v=25';
-import { createCourse, equipRocket, updateTimeRun, DRAG_CAR_WIDTH, laneOffset, RUN_METERS, PIXELS_PER_METER } from './time-course.js?v=25';
-import { TimeRun, drawPrologue, prologueHit, loadTimeArt } from './time-art.js?v=25';
+import { StreetRun } from './street-run.js?v=26';
+import { drawMenu, menuHit } from './menu.js?v=26';
+import { createCourse, equipRocket, updateTimeRun, DRAG_CAR_WIDTH, laneOffset, RUN_METERS, PIXELS_PER_METER } from './time-course.js?v=26';
+import { TimeRun, drawPrologue, prologueHit, loadTimeArt } from './time-art.js?v=26';
 import { glow, lightStreet, makeRoad, reflect } from './lighting.js?v=10';
 import { CAR_TYPES, randRange, clamp } from './utils.js?v=7';
 import { Input } from './input.js?v=8';
-import { PHYSICS_STEP } from './motion.js?v=25';
+import { PHYSICS_STEP } from './motion.js?v=26';
 import { resolveRacerContact } from './contact.js?v=10';
-import { Car } from './car.js?v=25';
-import { AIController } from './ai.js?v=25';
+import { Car } from './car.js?v=26';
+import { AIController } from './ai.js?v=26';
 import { ParticleSystem } from './particles.js?v=10';
 import {
     drawVictory,
@@ -171,6 +172,7 @@ class Game {
     }
 
     startRace(level = this.level) {
+        this.boostAge = Infinity;
         document.body.classList.remove('blackout');
         this.level = level;
         this.finishLineY = this.startY - (level === 2 ? RUN_METERS : RACE_METERS) * PIXELS_PER_METER;
@@ -207,14 +209,12 @@ class Game {
         this.car2 = new Car(this, this.canvas.width / 2 + 36, startY, true, aiStats.color);
 
         if (this.level === 2) {
-            // A drag start on Okeechobee. The rival has ordinary, limited NOS.
+            // A drag start on Okeechobee. The rival stays on regular gas.
             this.aiController = null;
             this.car1.width = this.car2.width = DRAG_CAR_WIDTH;
             this.car1.x = 640 + laneOffset(1) - DRAG_CAR_WIDTH / 2;
             this.car2.x = 640 + laneOffset(2) - DRAG_CAR_WIDTH / 2;
             this.car2.maxSpeed = 535;
-            this.car2.boostMaxSpeed = 970;
-            this.car2.rocketBoostPower = 1800;
             equipRocket(this.car1);
             this.generateEnvironment();
             this.timeRun = new TimeRun(this);
@@ -751,21 +751,24 @@ class Game {
         }
 
         // Entities
-        const wasLocked = this.car1.flight?.locked;
+        const wasBoosting = this.car1.isBoosting;
+        const previousPuff = this.car1.flight?.puffAt;
         this.car1.update(dt);
         if (this.level === 2) {
-            if (!wasLocked && this.car1.flight.locked) rocketDrop();
+            if (previousPuff !== this.car1.flight.puffAt) sputter();
+            if (!wasBoosting && this.car1.flight.locked) rocketDrop();
             if (this.car2) {
                 const { locked, elapsed } = this.car1.flight;
                 this.car2.baseAcceleration = elapsed < .42 ? 2550 : 1575;
                 this.car2.aiAccelerate = true;
-                this.car2.aiBoost = this.car1.isBoosting && !locked;
                 this.car2.update(dt);
                 if (!locked) resolveRacerContact(this.car1, this.car2);
             }
             if (this.raceStarted) updateTimeRun(this);
             return;
         }
+        this.boostAge += dt;
+        if (!wasBoosting && this.car1.isBoosting && this.boostAge > .8) this.boostAge = 0;
         this.car2.update(dt);
         this.updateTrafficAndCollisions(dt);
         if (this.aiController && !this.raceFinished) this.aiController.update(dt);
@@ -2929,6 +2932,13 @@ class Game {
 
         this.drawCity(viewTop, viewBottom, bridgeVisible, deckY);
 
+        if (this.boostAge < .35 && !this.reducedMotion.matches && !this.raceFinished) {
+            this.ctx.save();
+            this.ctx.resetTransform();
+            drawSurge(this.ctx, this.car1.x + this.car1.width / 2, this.car1.y - cameraY,
+                this.boostAge / .35, '#338fff', .35);
+            this.ctx.restore();
+        }
         // Draw NOS Motion Afterimage Trail behind Player Car
         if (this.carTrailHistory.length > 0 && !this.car1.hasExploded) {
             for (let t = this.carTrailHistory.length - 1; t >= 0; t--) {

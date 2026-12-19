@@ -1,7 +1,7 @@
 // All three eras share a vanishing point and front bumper (z = 0).
 import { glow } from './lighting.js?v=10';
 import { clamp } from './utils.js?v=7';
-import { HAZARD_HALF_WIDTH, laneOffset, racerAt, visibleHazard } from './time-course.js?v=25';
+import { HAZARD_HALF_WIDTH, laneOffset, racerAt, visibleHazard } from './time-course.js?v=26';
 
 const HORIZON = 176;
 export const scaleAt = z => 40 / (40 + z);
@@ -323,19 +323,19 @@ export function drawCourse(ctx, meters, course, era, art, t) {
 }
 
 export function drawSlipstream(ctx, m, color, speed) {
-    const amount = clamp((speed - 1000) / 1900, 0, 1);
-    const count = 58 + Math.floor(amount * 87);
+    const amount = clamp((speed - 1100) / 2070, 0, 1);
+    const count = 58 + Math.floor(amount * 110);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (let n = 0; n < count; n++) {
         const z = 93 - (m + n * 21.73) % 111;
         const s = scaleAt(z);
-        const far = scaleAt(z + 4 + (8 + n % 18) * amount);
+        const far = scaleAt(z + 4 + (14 + n % 31) * amount);
         const side = n % 2 === 0 ? 1 : -1;
-        const offset = (232 + n * 183 % 585) * side;
+        const offset = (211 + n * 183 % 425) * side;
         const lift = (n * 491 % 935) - 440;
         if (Math.abs(offset) * ROAD_SCALE * far > 644 || lift * far < -180 || lift * far > 548) continue;
-        ctx.globalAlpha = (0.10 + n % 7 * 0.054) * (0.53 + 0.47 * amount);
+        ctx.globalAlpha = (0.10 + n % 7 * 0.054) * (0.53 + 0.69 * amount);
         ctx.lineWidth = 0.6 + s * 1.9;
         ctx.strokeStyle = n % 3 ? color : '#fff';
         ctx.beginPath();

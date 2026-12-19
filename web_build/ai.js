@@ -1,5 +1,5 @@
 import { clamp } from './utils.js?v=7';
-import { PHYSICS_STEP as STEP, cruiseSpeed, nextSpeed, nextLateralSpeed } from './motion.js?v=25';
+import { PHYSICS_STEP as STEP, cruiseSpeed, nextSpeed, nextLateralSpeed } from './motion.js?v=26';
 
 const DECISION_TICKS = 5;
 const REACTION = STEP * DECISION_TICKS;
@@ -22,8 +22,7 @@ export class AIController {
         this.timer = 0;
         this.blockedTime = 0;
         this.targetX = car.x;
-        this.burstStartSpeed = cruiseSpeed(car) + 6;
-        this.burstSpeed = this.burstStartSpeed + 310 + Math.random() * 100;
+        this.burstGain = 310 + Math.random() * 100;
         this.speeds = new Float64Array(HORIZON);
         this.positions = new Float64Array(HORIZON);
     }
@@ -42,6 +41,8 @@ export class AIController {
 
     wantsBoost(player) {
         const car = this.car;
+        this.burstStartSpeed = cruiseSpeed(car) + 6;
+        this.burstSpeed = this.burstStartSpeed + this.burstGain;
         if (car.blocked || car.temperature >= 90) return false;
         if (car.y - car.game.finishLineY < SPRINT_DISTANCE) return true;
 

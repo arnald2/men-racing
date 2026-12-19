@@ -1,11 +1,12 @@
 // Level 2: layered scenery and effects. Prefetch the cover, then load the course on selection.
 import { glow } from './lighting.js?v=10';
+import { drawSurge } from './surge.js?v=26';
 import { clamp, CAR_TYPES } from './utils.js?v=7';
-import { PIXELS_PER_METER, ERAS, PORTALS, RUN_METERS, DRAG_CAR_WIDTH, NOS_READY, eraAt, yearsAgo } from './time-course.js?v=25';
-import { makeTerrain, drawCourse, ROAD_SCALE, screenX, drawSlipstream } from './warp-road.js?v=25';
+import { PIXELS_PER_METER, ERAS, PORTALS, RUN_METERS, DRAG_CAR_WIDTH, NOS_READY, eraAt, yearsAgo } from './time-course.js?v=26';
+import { makeTerrain, drawCourse, ROAD_SCALE, screenX, drawSlipstream } from './warp-road.js?v=26';
 import { scaleAt } from './street-camera.js?v=25';
 import { loadShops, drawBlock, pavement, drawPavement } from './street-surfaces.js?v=25';
-import { drawLandscape } from './era-motion.js?v=25';
+import { drawLandscape } from './era-motion.js?v=26';
 
 const TAU = Math.PI * 2;
 const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -141,7 +142,7 @@ export function drawPrologue(ctx, t) {
     ];
     lines.forEach((text, i) => label(ctx, text, 'bold 19px Arial', '#f8f2ff', 62, 288 + i * 28));
     line(ctx, '#cfa7ff66', 1, 62, 401, 393, 401);
-    label(ctx, 'SHIFT    NOS WHEN READY', '900 16px Arial', '#f3ebff', 62, 436);
+    label(ctx, 'SHIFT    TRY THE NOS', '900 16px Arial', '#f3ebff', 62, 436);
     label(ctx, '←  →    Steer. The gas is automatic.', 'bold 18px Arial', '#fff', 62, 475);
     label(ctx, 'Get ahead of the other Meng.', 'bold 17px Arial', '#64f4ff', 62, 506);
     ctx.beginPath();
@@ -277,7 +278,7 @@ function wormhole(ctx, x, y, entry, t, reveal) {
         ctx.restore();
         return;
     }
-    const radius = 12 + 1150 * entry ** 1.85;
+    const radius = 12 + 1150 * entry ** 1.5;
     ctx.save();
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, TAU);
@@ -302,24 +303,27 @@ function wormhole(ctx, x, y, entry, t, reveal) {
 const NOZZLE_Y = -32;
 
 function roofRocket(ctx, car, t) {
-    const { locked, cutoff, elapsed } = car.flight;
+    const { locked, puffAt, elapsed, misfireAt } = car.flight;
+    const age = elapsed - puffAt;
+    const kick = !locked && !reduce?.matches ? Math.max(0, 1 - age / .22) : 0;
+    ctx.save();
+    if (kick > 0) ctx.translate(Math.sin(age * 114) * 3 * kick, -kick * 4);
     if (artwork.booster.naturalWidth) {
         disc(ctx, 0, -19, 49, 10, '#080814c9');
         ctx.drawImage(artwork.booster, -47, -94, 94, 87);
     }
-    ctx.save();
     ctx.translate(0, artwork.booster.naturalWidth ? NOZZLE_Y : -15);
     ctx.globalCompositeOperation = 'lighter';
     if (car.isBoosting) {
-        // One short amber burn, then a much longer runaway jet. Steering
-        // bends the wake while the rack and nozzle stay bolted to the car.
+        // Steering bends the wake while the nozzle stays bolted to the car.
         const tail = car.velocity.x * -0.19;
-        const size = locked ? 239 : 97;
-        glow(ctx,0,0,66,53,locked ? '#31afff' : '#ff922c',0.85);
+        const thrust = clamp((car.getSpeed() - 1100) / 2000, 0, 1);
+        const size = 193 + 86 * thrust;
+        glow(ctx,0,0,66,53,'#31afff',0.85);
         disc(ctx,0,0,18,16,'#fffbe3');
         for (const [radius, tint, reach] of [
-            [21,locked ? '#8235ff' : '#ff3412',1],
-            [15,locked ? '#21caff' : '#ff9622',.82],
+            [21,'#8235ff',1],
+            [15,'#21caff',.82],
             [10,'#fffadd',.56]
         ]) {
             const length = (size + Math.sin(t*41)*10) * reach;
@@ -336,19 +340,30 @@ function roofRocket(ctx, car, t) {
             ctx.fill();
         }
         for (let i = 0; i < 16; i++) {
-            const age = (t * 3.2 + i / 16) % 1;
-            const sx = (i*37%83-41)*age + tail*age*age;
-            box(ctx,locked ? '#acfcffba' : '#ffeac2dd',sx,age*size,1.6,2+9*age);
+            const spark = ((reduce?.matches ? 0 : car.flight.meters / 31) + i / 16) % 1;
+            const sx = (i*37%83-41)*spark + tail*spark*spark;
+            box(ctx,'#acfcffba',sx,spark*size,1.6,2+9*spark);
         }
-    } else if (cutoff) {
-        const age = elapsed - cutoff;
-        glow(ctx,0,0,50,47,'#ff7328',Math.max(0,1-age*4));
+    } else if (age < .65) {
+        const pop = Math.max(0, 1 - age / .16);
+        glow(ctx,0,0,51,54,'#ff6a14',.3 + .7 * pop);
         if (!reduce?.matches) {
-            ctx.globalAlpha = Math.max(0,1-age*1.8);
-            for (let i=0; i<13; i++) {
-                box(ctx,'#ffb849',(noise(i)-.5)*167*age,(48+noise(i+23)*105)*age,2,6);
+            // The brief flame breaks apart into sparks and a dirty puff.
+            disc(ctx,0,9*pop,16*pop,26*pop,'#ffe588');
+            ctx.globalCompositeOperation = 'source-over';
+            for (let i=0; i<7; i++) {
+                const r = 5 + age * (31 + noise(i)*25);
+                ctx.globalAlpha = .46 * (1-age/.65);
+                disc(ctx,(noise(i+7)-.5)*age*138,age*(68+noise(i)*88),r,r*.86,'#544955');
+            }
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.globalAlpha = Math.max(0,1-age*2.5);
+            for (let i=0; i<18; i++) {
+                box(ctx,'#ffae36',(noise(i)-.5)*259*age,(68+noise(i+23)*161)*age,2,7);
             }
         }
+    } else if (misfireAt !== null) {
+        glow(ctx,0,0,51,43,'#a230ff',.8);
     } else {
         glow(ctx,0,0,30,27,'#19caff',.18);
     }
@@ -421,7 +436,7 @@ export function chaseCar(ctx, img, car, x, y, t, space, scale = 1) {
 }
 
 function drawClock(ctx, car, era) {
-    const { meters: m, locked, elapsed, cutoff } = car.flight;
+    const { meters: m, locked, elapsed, misfireAt } = car.flight;
     const tint = era.color;
     // Keep the centerline open below the horizon. Progress reads right to left.
     ctx.textAlign = 'center';
@@ -445,7 +460,7 @@ function drawClock(ctx, car, era) {
         const gap = Math.round((car.game.car2.y - car.y) / PIXELS_PER_METER);
         const status = gap === 0 ? 'HEAD TO HEAD' : Math.abs(gap) + (gap > 0 ? ' m AHEAD' : ' m BEHIND');
         label(ctx, status, 'italic 34px Impact, sans-serif', '#fff', 640, 66, 348);
-        if (!cutoff) box(ctx, tint, 459, 82, 362 * Math.min(1, elapsed / NOS_READY), 4);
+        if (misfireAt === null) box(ctx, tint, 459, 82, 362 * Math.min(1, elapsed / NOS_READY), 4);
     }
     ctx.textAlign = 'left';
 
@@ -466,11 +481,11 @@ function drawReaction(ctx, m) {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#fff8e8';
     ctx.beginPath();
-    ctx.moveTo(1034, 466); ctx.lineTo(1100, 381); ctx.lineTo(1071, 471);
+    ctx.moveTo(1133, 448); ctx.lineTo(1092, 383); ctx.lineTo(1163, 449);
     ctx.fill();
-    box(ctx, '#fff8e8', 888, 447, 350, 82, 20);
-    label(ctx, 'Wait. I haven’t even', 'italic 900 22px Arial', '#281340', 1063, 481);
-    label(ctx, 'made cars yet.', 'italic 900 22px Arial', '#281340', 1063, 509);
+    box(ctx, '#fff8e8', 1063, 433, 199, 99, 18);
+    ['Wait. I haven’t', 'even made', 'cars yet.'].forEach((text, i) =>
+        label(ctx, text, 'italic 900 20px Arial', '#281340', 1162, 463 + 24*i, 176));
     ctx.restore();
 }
 
@@ -563,6 +578,9 @@ export class TimeRun {
             if (next && m >= next.opensAt) {
                 const entry = (m - next.opensAt) / (next.at - next.opensAt);
                 wormhole(ctx, x, y + NOZZLE_Y * CAR_SCALE, entry, t, () => scene(index + 1));
+                if (!reduce?.matches) {
+                    drawSurge(ctx, x, y + NOZZLE_Y * CAR_SCALE, entry, next.color, index === 0 ? 1 : .8);
+                }
             }
             if (!reduce?.matches) drawSlipstream(ctx, m, era.color, car.getSpeed());
         }
@@ -583,12 +601,14 @@ export class TimeRun {
             }
             drawClock(ctx, car, era);
             drawReaction(ctx, m);
-            if (car.flight.elapsed >= NOS_READY && m < 116) {
-                const cue = locked ? 'NOS FAILURE   /   STEER ONLY' :
-                    car.flight.cutoff ? 'NOS OFF' : car.isBoosting ? 'NOS' : 'NOS READY   /   SHIFT';
+            const { elapsed, puffAt, misfireAt } = car.flight;
+            const coughing = misfireAt !== null || elapsed - puffAt < .78;
+            if ((coughing || elapsed >= NOS_READY) && m < 116) {
+                const cue = locked ? 'ROCKET ON   /   STEER ONLY' :
+                    coughing ? 'NOS MISFIRE' : 'NOS READY   /   SHIFT';
                 box(ctx, '#100b21e5', 446, 121, 388, 50, 6);
                 ctx.textAlign = 'center';
-                label(ctx, cue, 'italic 26px Impact, sans-serif', locked ? '#ff9fbd' : '#beffff', 640, 155);
+                label(ctx, cue, 'italic 26px Impact, sans-serif', locked ? '#ff9fbd' : coughing ? '#ffbe61' : '#beffff', 640, 155);
             }
         } else if (!g.winner && !g.driverSplat) {
             drawLoss(ctx, car.flight);
