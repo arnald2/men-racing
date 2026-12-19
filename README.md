@@ -24,7 +24,7 @@ Then open [Meng Racing](http://127.0.0.1:8173/) in your browser. Opening `web_bu
 - **Driver selection** — Click a driver or cycle through the lineup with the arrow keys or WASD. Click Start Race or press Enter.
 - **R / music button** — Music starts off. The first press loads the current song at 25% volume. The garage and Level 1 play “El especulador” by algoandamal. Entering Level 2 switches to “Sin Frenos”, an original Latin electronic instrumental. Your on/off choice carries across levels and rematches until you reload.
 - **Left and Right / A and D** — Steer in both levels. In Level 1, use Up and Down or W and S for gas and brakes.
-- **Shift** — Hold to fire NOS in Level 1. Release to cool the engine. In Level 2, tap once to trigger the rocket.
+- **Shift** — Hold to fire NOS in Level 1. Release to cool the engine. In Level 2, tap to request NOS. Early taps are queued until it’s ready.
 - **Enter**: Start race / rematch
 - **M / Esc**: Return to driver selection menu
 
@@ -34,15 +34,15 @@ Press **2** in the garage or after winning Level 1. Press **Enter** or click **L
 
 With music playing, the rocket malfunction cues one of two versions of the hook. Each accelerates from 124 to 133 to 145 BPM over the three eras. The full track loops while you play.
 
-- Line up beside a rival on Okeechobee Road and tap **Shift**. When NOS cuts out, the rocket locks on and a wormhole spreads from your car, leaving the other driver in Hialeah. Holding Shift trips the cutoff after a short burst. If you leave it alone, the starter fires the burst automatically.
-- Steer through the gaps between red brackets. The rocket keeps accelerating even if you brake. One hit ends the 2,200-meter run.
+- Race a rival on Okeechobee Road. The car accelerates automatically. NOS arms five seconds after GO and fires by itself at 6.25 seconds if you leave Shift alone. After a short burst it cuts out for 0.6 seconds. Then the roof rocket takes over and a wormhole spreads from the nozzle.
+- Steer around the object inside the red brackets. One large obstacle appears at a time and always leaves two open lanes. The rocket keeps accelerating even if you brake. One hit ends the 2,200-meter run.
 - Race a mounted knight on a torchlit bridge and a T. rex on the jungle floor. Follow their line or pass them. The red brackets mark dangerous carriages, boulders and newborn stars. After the last star, the rocket surges into darkness before the victory dance.
 
 ## Level 1 — Street racing
 
-The default view follows your car from behind, as in Level 2. For the original overhead view, open [the classic camera](http://127.0.0.1:8173/?camera=classic) or append `?camera=classic` to the game URL. Both views use the same 600 m course, speed limits, steering and collision rules.
+Level 1 opens in the overhead view. Press **V** in the garage or click the view button in the upper right to switch cameras. Open [the chase view](http://127.0.0.1:8173/?camera=chase) to start with the camera behind the car. Both views use the same 600 m course, speed limits, steering and collision rules.
 
-- **Speed** — Road texture, curbs, lamps and storefront signs move with the car. NOS widens the view and adds exhaust flames and longer light trails. Reduced motion keeps the camera fixed and removes the streaks.
+- **Speed** — Hold the gas to reach about 95 mph. NOS pushes the car past 200 mph. The chase view widens during a burst and adds longer light trails. Reduced motion keeps the camera fixed and removes the streaks.
 - **Heat warning** — A gauge appears behind your car at 45% heat. The car glows and starts to shake as the engine gets hotter. At 75% the red warning tells you to release Shift. At 100% the engine blows. Reduced motion turns off the heat shake.
 - **Rival drivers** — The rival looks ahead for gaps in traffic, covers your lane when you close in, and times its NOS bursts around engine heat. Both drivers share the same physics and heat limits.
 - **Custom Canvas Effects**: Particle flames, speed blur, and animated driver reactions.
@@ -61,6 +61,7 @@ Run `node --test tests/*.test.mjs` with Node.js to check music selection, camera
 - `web_build/style.css`: Viewport layout and HUD styling
 - `web_build/main.js` — Game loop, world rendering, and camera scaling
 - `web_build/street-run.js` and `web_build/street-camera.js` — Level 1 chase view and perspective
+- `web_build/street-surfaces.js` — Shared street textures and storefront projection
 - `web_build/street/` — W 49th Street background and traffic, with [art prompts](docs/street-art.md)
 - `web_build/time-course.js` — Level 2 rocket physics, timeline and collisions
 - `web_build/time-art.js` and `web_build/alien-rocket.js` — Launch screen, portals, HUD and rocket

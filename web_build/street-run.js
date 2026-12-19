@@ -2,9 +2,10 @@
 import { clamp } from './utils.js?v=7';
 import { glow, reflect, headlights } from './lighting.js?v=10';
 import { shopsForBlock, marquee } from './roadside.js?v=21';
-import { chaseImage, chaseCar, driverTag } from './time-art.js?v=21';
-import { PIXELS_PER_METER } from './time-course.js?v=18';
-import { StreetCamera, scaleAt, floorAt, depthAt, HORIZON, REAR } from './street-camera.js?v=22';
+import { chaseImage, chaseCar, driverTag } from './time-art.js?v=25';
+import { PIXELS_PER_METER } from './time-course.js?v=25';
+import { StreetCamera, scaleAt, floorAt, HORIZON, REAR } from './street-camera.js?v=25';
+import { loadShops, drawBlock, pavement, drawPavement } from './street-surfaces.js?v=25';
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const cyan = '#64f6ff', pink = '#ff567d';
@@ -33,37 +34,6 @@ function surface(w, h) {
     return canvas.getContext('2d');
 }
 
-// A mirrored road tile with wheel paths, irregular dark repairs and fine
-// aggregate. Only the sampling position changes while driving.
-function pavement(art) {
-    const c = surface(864, 1088);
-    c.drawImage(art, 0, 613, 1672, 326, 0, 0, 864, 512);
-    box(c, '#090f2180', 0, 0, 864, 512);
-    for (let i = 0; i < 8; i++) {
-        const tire = 53 + 108*i;
-        box(c, '#07092328', tire-14, 0, 28, 512);
-        box(c, '#07092314', tire-24, 0, 48, 512);
-    }
-    for (let i=0; i<5500; i++) {
-        const w = i%31 ? 1+(i%4) : 13;
-        box(c, i%3 ? '#fff4c116' : '#02031d75', Math.random()*864, Math.random()*512, w, 1);
-    }
-    c.save();
-    c.translate(0,1024);
-    c.scale(1,-1);
-    c.drawImage(c.canvas,0,0,864,512,0,0,864,512);
-    c.restore();
-    c.drawImage(c.canvas,0,0,864,64,0,1024,864,64);
-    return c.canvas;
-}
-
-const strips = [];
-for (let y=316; y<720; y+=4) {
-    const z = depthAt(y);
-    strips.push({ y, s:(y+2-HORIZON)/(REAR-HORIZON), z, h:z-depthAt(y+4),
-        alpha: Math.min(1, (y-316)/75) });
-}
-
 function stripe(c, cam, left, right, start, end, color) {
     if (end < near || start > far) return;
     const a = scaleAt(Math.max(near,start)), b = scaleAt(end);
@@ -78,37 +48,25 @@ function stripe(c, cam, left, right, start, end, color) {
 }
 
 function road(c, cam, tile, dist, g) {
-    if (tile) {
-        const v = 3072 - dist % 1024;
-        for (const line of strips) {
-            c.globalAlpha = line.alpha;
-            const w = 352*cam.width*line.s;
-            c.drawImage(tile, 0, (v-line.z)%1024, 864, line.h, cam.x(-176,line.s),line.y,w,4);
-        }
-        c.globalAlpha = 1;
-    }
+    drawPavement(c,tile,dist,cam.width,cam.shift);
     for (const dir of [-1,1]) {
         const mark = (x,w,z,end,color) => stripe(c,cam,x*dir-w/2,x*dir+w/2,z,end,color);
         // Slab joints and curb lights pass the camera even under normal gas.
-        // The wider wet apron keeps the coloured reflections of the storefronts.
-        mark(235,109,near,far,'#25213965');
-        mark(211,60,near,far,'#6f648646');
-        mark(241,1.4,near,far,'#140f27a3');
-        mark(244,1,near,far,'#ffeaba63');
+        mark(196,32,near,far,'#584d62b9');
+        mark(210,4,near,far,'#100a1ebb');
         for (let z=960-dist%48; z>near; z-=48) {
-            mark(211,60,z,z+1.2,'#0c0c2094');
-            mark(211,60,z+1.2,z+2.1,'#ffeede45');
+            mark(196,32,z,z+1.2,'#0c0c2094');
+            mark(196,32,z+1.2,z+2.1,'#ffeede45');
         }
         mark(2.5,1.45,near,far,'#ffce6587');
         mark(168,2.15,near,far,'#ffefe9ae');
-        mark(185,19,near,far,'#63597662');
         mark(177,4,near,far,'#090a1de0');
         mark(179,1.8,near,far,'#b8bdd9bd');
-        for (let z=1120-dist%112; z>near-65; z-=112) {
-            mark(85,2.6,z,z+44,'#fff9e5de');
-            mark(85,3.4,z+47,z+50,'#ffedb9');
+        for (let z=1152-dist%96; z>near-65; z-=96) {
+            mark(85,2.6,z,z+38,'#fff9e5de');
+            mark(85,3.4,z+41,z+44,'#ffedb9');
             for (let i=0; i<2; i++) {
-                const d = z+56*i;
+                const d = z+48*i;
                 mark(175,4,d,d+21,'#e3c7b1ac');
                 mark(170,3,d,d+3,'#fff0cf');
                 if (d<420 && d>near) {
@@ -434,6 +392,7 @@ function hud(c,g) {
 export class StreetRun {
     constructor(game) {
         this.game = game;
+        loadShops();
         this.cam = new StreetCamera();
         this.sky = new Image();
         this.atlas = new Image();
@@ -460,6 +419,8 @@ export class StreetRun {
     buildScenery() {
         const g = this.game;
         this.objects = [];
+        this.openings = [...g.sideStreets, {y:g.overpassY,h:g.overpassHeight}]
+            .sort((a,b)=>b.y-a.y);
         const add = (kind, y, offset=0, item=null) => this.objects.push({kind,y,offset,item});
         const clear = y => !g.sideStreets.some(st=>y>st.y-26 && y<st.y+st.h+26) &&
             (y<g.overpassY-10 || y>g.overpassY+g.overpassHeight+10);
@@ -468,7 +429,7 @@ export class StreetRun {
                 const y = g.startY - 128 - 165*i + side*15;
                 if (!clear(y)) continue;
                 if (i%2===0) add('lamp',y,side*194);
-                if (clear(y-88)) add('palm',y-88,side*(213+i%3*28),i%2);
+                if ((i+side)%3===0 && clear(y-88)) add('palm',y-88,side*202,i%2);
             }
             const streets = [null,...g.sideStreets];
             streets.forEach((st,i) => {
@@ -479,7 +440,7 @@ export class StreetRun {
                     if (!clear(y)) y-=344;
                     if (y<g.finishLineY || !clear(y)) return;
                     if (!this.signs.has(shop)) this.signs.set(shop,shopSprite(shop));
-                    add('sign',y,side*253,this.signs.get(shop));
+                    add('sign',y,side*201,this.signs.get(shop));
                 });
                 const truckY = start-540;
                 if (side===(i%2 ? 1 : -1) && clear(truckY)) add('truck',truckY,side*261);
@@ -545,7 +506,7 @@ export class StreetRun {
                     reflect(c,-92,0,88,193,'amber',.46);
                 } else if (kind==='sign') {
                     shadow(c,0,0,78,7);
-                    c.drawImage(item,-140,-298);
+                    c.drawImage(item,-75,-246,150,246);
                 } else if (kind==='truck') {
                     c.scale(-dir,1);
                     shadow(c,0,-4,141,16);
@@ -574,6 +535,12 @@ export class StreetRun {
             box(c,'#202239',0,HORIZON,1280,720-HORIZON);
         }
         road(c,cam,this.tile,dist,g);
+        const gaps = [];
+        for (const st of this.openings) {
+            const end = rear - st.y + 12;
+            if (end > near && end - st.h < far) gaps.push({start:end-st.h-24,end});
+        }
+        for (const side of [-1,1]) drawBlock(c,side,cam.width,cam.shift,dist,gaps);
         overhead(c,cam,g,this.atlas);
         headlights(c,player.x,player.y-41,.35);
         this.drawObjects(c,rear,t);

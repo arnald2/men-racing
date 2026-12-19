@@ -1,11 +1,9 @@
 import { clamp } from './utils.js?v=7';
-import { PHYSICS_STEP as STEP, nextSpeed, nextLateralSpeed } from './motion.js?v=11';
+import { PHYSICS_STEP as STEP, cruiseSpeed, nextSpeed, nextLateralSpeed } from './motion.js?v=25';
 
 const DECISION_TICKS = 5;
 const REACTION = STEP * DECISION_TICKS;
 const SPRINT_DISTANCE = 1200;
-// Wait for the previous burst to wear off near cruising speed (~250 px/s).
-const BURST_START_SPEED = 255;
 const HORIZON = DECISION_TICKS * 16; // Look ahead 1.33 seconds at 60 physics ticks per second.
 const WITH_BOOST = ['boost', 'drive', 'brake'];
 const WITHOUT_BOOST = ['drive', 'brake'];
@@ -24,7 +22,8 @@ export class AIController {
         this.timer = 0;
         this.blockedTime = 0;
         this.targetX = car.x;
-        this.burstSpeed = 570 + Math.random() * 120;
+        this.burstStartSpeed = cruiseSpeed(car) + 6;
+        this.burstSpeed = this.burstStartSpeed + 310 + Math.random() * 100;
         this.speeds = new Float64Array(HORIZON);
         this.positions = new Float64Array(HORIZON);
     }
@@ -49,7 +48,7 @@ export class AIController {
         // Use distinct bursts. Keep a little extra heat in reserve when leading.
         if (car.isBoosting) return car.getSpeed() < this.burstSpeed && car.temperature < 78;
         const chasing = !player.hasExploded && player.y < car.y;
-        return car.getSpeed() < BURST_START_SPEED && car.temperature < (chasing ? 44 : 30);
+        return car.getSpeed() < this.burstStartSpeed && car.temperature < (chasing ? 44 : 30);
     }
 
     tryPass(player) {
@@ -115,7 +114,8 @@ export class AIController {
         // Try the fastest line first. Lift or brake if every path is risky.
         const modes = this.wantsBoost(player) ? WITH_BOOST : WITHOUT_BOOST;
         for (const mode of modes) {
-            if (best < 100) break;
+            // If boosting would put us into the leader, also try a pass on gas.
+            if (best < 80) break;
             this.predictSpeed(mode);
             // Four lane centers and the three spaces between them. A small
             // change penalty prevents weaving between equally safe choices.

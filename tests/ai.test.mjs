@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AIController } from '../web_build/ai.js';
-import { PHYSICS_STEP, nextSpeed, nextLateralSpeed } from '../web_build/motion.js';
+import { PHYSICS_STEP, STREET_ACCELERATION, cruiseSpeed, nextSpeed, nextLateralSpeed } from '../web_build/motion.js';
 
 function setup() {
     const player = { x: 560, y: 1200, width: 44, height: 82, velocity: { x: 0, y: 0 } };
@@ -11,7 +11,7 @@ function setup() {
     };
     const car = {
         game, x: 660.5, y: 600, width: 44, height: 82, velocity: { x: 0, y: -400 },
-        maxSpeed: 520, boostMaxSpeed: 880, baseAcceleration: 460, brakeDeceleration: 780,
+        maxSpeed: 520, boostMaxSpeed: 880, baseAcceleration: STREET_ACCELERATION, brakeDeceleration: 1100,
         maxSteerSpeed: 290, steerPower: 1800, rocketBoostPower: 1250,
         temperature: 0, heatBuildupRate: 50,
         getSpeed() { return -this.velocity.y; }
@@ -80,19 +80,19 @@ test('The rival pulls out before catching a slower player', () => {
 
 test('The rival lets each NOS burst wear off and saves heat for a chase', () => {
     const { ai, car, player } = setup();
-    car.velocity.y = -250;
+    car.velocity.y = -398;
     ai.makeDecision();
     assert.equal(car.aiBoost, true);
     car.isBoosting = true;
-    car.velocity.y = -700;
+    car.velocity.y = -830;
     ai.makeDecision();
     assert.equal(car.aiBoost, false);
 
     car.isBoosting = false;
-    car.velocity.y = -330;
+    car.velocity.y = -495;
     ai.makeDecision();
     assert.equal(car.aiBoost, false);
-    car.velocity.y = -250;
+    car.velocity.y = -398;
     car.temperature = 38;
     ai.makeDecision();
     assert.equal(car.aiBoost, false);
@@ -115,4 +115,15 @@ test('NOS use respects heat and an actual block even in the final sprint', () =>
     car.blocked = true;
     ai.makeDecision();
     assert.equal(car.aiBoost, false);
+});
+
+test('Flat-out cruising sustains 95 mph and NOS can still more than double it', () => {
+    const { car } = setup();
+    let speed = 0;
+    for (let i=0; i<360; i++) speed = nextSpeed(car, speed, PHYSICS_STEP, true, false, false);
+    assert.ok(Math.abs(speed - cruiseSpeed(car)) < 0.05);
+    assert.equal(Math.floor(speed * 0.24), 95);
+    const cruise = speed;
+    for (let i=0; i<60; i++) speed = nextSpeed(car, speed, PHYSICS_STEP, true, false, true);
+    assert.ok(speed > 2 * cruise);
 });

@@ -1,6 +1,6 @@
 # W 49th Street artwork
 
-The built-in imagegen tool produced the following two images. The game loads WebP versions of the original art. The rendering code projects a moving asphalt texture, arranges the palms, draws traffic from the simulation, and lights the signs and wet street.
+The built-in imagegen tool produced the following images. The game loads WebP versions of the original art. The rendering code projects a moving asphalt texture, arranges the palms, draws traffic from the simulation, and lights the signs and wet street.
 
 ## [Night street](../web_build/street/w49.webp)
 
@@ -20,4 +20,11 @@ TOP row, left to right: (1) One entire tall slender royal palm tree with a large
 MIDDLE ROW, 3 different civilian traffic vehicles seen from the exact REAR as from a following car, camera centered slightly above each rear trunk looking down so a little of the roof is visible. Red tail lights on, realistic reflections, tires visible. (1) a modern silver family sedan, (2) a boxy black SUV with roof racks, (3) a white commercial work van with two rear doors. All exactly facing AWAY from viewer.
 BOTTOM ROW: (1) a yellow taxi sedan viewed EXACTLY from its SIDE in profile, facing right, (2) dark blue pickup truck viewed from the SIDE, facing right, (3) a modern white compact SUV viewed exactly from its SIDE, facing right. White headlights and red tail lights on.
 No drivers, no text or captions or logos, no road, no environment, isolated transparent cutouts with clean alpha edges.
+```
+
+## [Storefronts](../web_build/street/shops.webp)
+
+```text
+Use case: stylized-concept
+Asset: an EXTREMELY WIDE seamless arcade game building wall texture for a 3D street race, landscape 3:1 aspect ratio. The entire image is a straight-on, flat, photorealistic architectural elevation of ONE continuous block of adjacent single-storey Hialeah, Florida strip mall storefronts closely packed together. Fill the frame all the way left to right. Perfectly LEVEL and SQUARE-on frontage. Horizontal parallel straight lines, absolutely NO perspective. We see only the vertical faces of the shops. Camera is DIRECTLY FACING THE SHOPS from across the street, like a texture sheet. Bottom edge of image EXACTLY at base of front doors. Crop top flush with stucco parapet roofline. No sky, no pavement, no road, no sidewalk, no cars, no people, no trees or lamp posts, no landscape, no ground, no vignette, no borders. High end realistic game environment, deep warm late blue hour in South Florida, warm light spilling from the shop windows, red and cyan neon light on stucco and metal mullions, plenty of gorgeous glowing detailed window displays. Five distinct storefronts from left to right in this same row: a Cuban coffee restaurant with red-striped awnings and a big sign 'CAFÉ 49', a turquoise barbershop labeled 'BARBERÍA', a small sign in coral neon 'PIZZA CUBANA', a blue and gold auto parts store marked 'GOMAS 305', a glowing Latin grocery market with a striped green canopy labeled 'MERCADO'. All lettering uppercase. Rich atmospheric indigo shadows, gorgeous deep warm and cool contrasting light. Rooflines match in height so this texture is easy to map on a game mesh. Focus on detailed interiors, metal security screens, lit signs, pillars, everyday architectural elements of the Florida suburbs. No labels, captions or interface.
 ```

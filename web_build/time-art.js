@@ -1,16 +1,19 @@
 // Level 2: layered scenery and effects. Prefetch the cover, then load the course on selection.
 import { glow } from './lighting.js?v=10';
 import { clamp, CAR_TYPES } from './utils.js?v=7';
-import { PIXELS_PER_METER, ERAS, PORTALS, RUN_METERS, eraAt, yearsAgo } from './time-course.js?v=18';
-import { makeTerrain, drawCourse, scaleAt, screenX, drawSlipstream } from './warp-road.js?v=18';
-import { drawLandscape } from './era-motion.js?v=18';
+import { PIXELS_PER_METER, ERAS, PORTALS, RUN_METERS, DRAG_CAR_WIDTH, NOS_READY, eraAt, yearsAgo } from './time-course.js?v=25';
+import { makeTerrain, drawCourse, ROAD_SCALE, screenX, drawSlipstream } from './warp-road.js?v=25';
+import { scaleAt } from './street-camera.js?v=25';
+import { loadShops, drawBlock, pavement, drawPavement } from './street-surfaces.js?v=25';
+import { drawLandscape } from './era-motion.js?v=25';
 
 const TAU = Math.PI * 2;
 const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-const artwork = { ignition: new Image(), chase: new Image() };
+const artwork = { ignition: new Image(), chase: new Image(), booster: new Image() };
 export const chaseImage = artwork.chase;
 // Start decoding the car before the garage opens, including on a direct launch.
 artwork.chase.src = new URL('./time/chase.webp', import.meta.url);
+artwork.booster.src = new URL('./time/booster.webp', import.meta.url);
 artwork.ignition.fetchPriority = 'low';
 artwork.ignition.src = new URL('./time/ignition.webp', import.meta.url);
 const terrain = {};
@@ -60,10 +63,14 @@ function noise(n) {
 }
 
 export function loadTimeArt() {
+    loadShops();
     for (const art of ['okeechobee', 'obstacles', 'terrain', 'kingdom', 'gallop', 'valley', 'pursuit', 'genesis']) {
         if (artwork[art]) continue;
         const img = new Image();
         img.decoding = 'async';
+        if (art === 'okeechobee') img.onload = () => {
+            artwork.pavement = pavement(img, STREET_HORIZON);
+        };
         img.src = new URL('./time/' + art + '.webp', import.meta.url);
         artwork[art] = img;
         // Decode the large sheets during the briefing. A missing backdrop
@@ -128,15 +135,15 @@ export function drawPrologue(ctx, t) {
     label(ctx, '“Relax, meng. It’s just NOS.”', 'italic bold 25px Arial', '#ffce66', 61, 242);
     const lines = [
         'A guy on Okeechobee Road sold you',
-        'a rocket for $305. Turns out it’s alien tech.',
-        'When the NOS cuts out, the rocket',
-        'locks on and tears a hole in time.'
+        'a roof-mounted NOS kit for $305.',
+        'You asked about the extra switch.',
+        '“Pretty sure that’s for the radio.”'
     ];
     lines.forEach((text, i) => label(ctx, text, 'bold 19px Arial', '#f8f2ff', 62, 288 + i * 28));
     line(ctx, '#cfa7ff66', 1, 62, 401, 393, 401);
-    label(ctx, 'SHIFT    TAP TO FIRE THE NOS', '900 16px Arial', '#f3ebff', 62, 436);
-    label(ctx, '←  →    Steer through the gaps.', 'bold 18px Arial', '#fff', 62, 475);
-    label(ctx, 'No brakes. One hit and you’re toast.', 'bold 17px Arial', '#64f4ff', 62, 506);
+    label(ctx, 'SHIFT    NOS WHEN READY', '900 16px Arial', '#f3ebff', 62, 436);
+    label(ctx, '←  →    Steer. The gas is automatic.', 'bold 18px Arial', '#fff', 62, 475);
+    label(ctx, 'Get ahead of the other Meng.', 'bold 17px Arial', '#64f4ff', 62, 506);
     ctx.beginPath();
     ctx.moveTo(66, 560); ctx.lineTo(409, 560); ctx.lineTo(398, 622); ctx.lineTo(55, 622);
     ctx.fillStyle = '#da165e';
@@ -152,6 +159,10 @@ export function drawPrologue(ctx, t) {
 // of the opening street. The player stays at the same depth in every era.
 const STREET_HORIZON = 316;
 const groundY = s => STREET_HORIZON + 272*s;
+// The painted car occupies 106 pixels of the 156-pixel sprite. Pin its
+// tire contact patch to the road and keep its width through every portal.
+const CAR_SCALE = DRAG_CAR_WIDTH * ROAD_SCALE / 106;
+const CAR_Y = groundY(1) - 36 * CAR_SCALE;
 
 function roadStripe(ctx, offset, width, near, far, color) {
     const left = offset - width/2;
@@ -165,32 +176,53 @@ function roadStripe(ctx, offset, width, near, far, color) {
     ctx.fill();
 }
 
-function drawStart(ctx, street, meters) {
+function drawStart(ctx, street, distance) {
     if (street.naturalWidth) {
-        const width = 1360 + (reduce?.matches ? 0 : Math.min(340, meters * 3.1));
+        const width = 1360 + (reduce?.matches ? 0 : Math.min(340, distance * .11));
         const height = width * 9/16;
-        ctx.drawImage(street, 640 - width*0.475, STREET_HORIZON - height*0.458, width, height);
+        const left = 640 - width*.475;
+        const skyline = street.naturalHeight * .458;
+        // Keep the skyline level and bring the canal up to the outer lane.
+        ctx.drawImage(street, 0, 0, street.naturalWidth, skyline,
+            left, STREET_HORIZON - height*.458, width, height*.458);
+        ctx.drawImage(street, 0, skyline, street.naturalWidth, street.naturalHeight - skyline,
+            left, STREET_HORIZON, width, height*.542 * 5.1 / ROAD_SCALE);
     } else {
         box(ctx, '#15152c', 0, 0, 1280, 720);
         box(ctx, '#312436', 0, STREET_HORIZON, 1280, 720 - STREET_HORIZON);
     }
+    drawPavement(ctx, artwork.pavement, distance, ROAD_SCALE, 0, .66);
+    roadStripe(ctx, 194, 36, 1.5, 0, '#554559cf');
+    roadStripe(ctx, 178, 3, 1.5, 0, '#ffdbb5cc');
+    drawBlock(ctx, 1, ROAD_SCALE, 0, distance, [], STREET_HORIZON);
     for (const side of [-1, 1]) {
         roadStripe(ctx, side*2.6, 1.9, 1.5, 0, '#ffc86899');
-        roadStripe(ctx, side*195, 2.6, 1.5, 0, '#ffeedf99');
-        for (let z=224 - meters%14; z > -21; z-=14) {
+        roadStripe(ctx, side*170, 2.6, 1.5, 0, '#ffeedf99');
+        for (let z=1728 - distance%96; z > -132; z-=96) {
             const s = scaleAt(z);
-            roadStripe(ctx, side*114, 3.1, s, scaleAt(z+6), '#ffefe0d9');
-            const x = screenX(side*191,s), y = groundY(s);
+            roadStripe(ctx, side*85, 2.6, s, scaleAt(z+38), '#ffefe0d9');
+            const x = screenX(side*174,s), y = groundY(s);
             box(ctx, '#fff4c2', x-3*s, y, 6*s, 2.7*s);
             if (s>0.25) glow(ctx,x,y,9*s,17*s,'#ff9933',0.66);
+            if (side > 0) roadStripe(ctx, 194, 34, s, scaleAt(z+1.8), '#150b2e97');
         }
     }
-    const start = 14 - meters;
-    if (start > -19) {
+    // Canal reflectors and passing lamps share the markings' ground speed.
+    for (let z = 1344 - distance % 192; z > -120; z -= 192) {
+        const s = scaleAt(z), x = screenX(-179, s), y = groundY(s);
+        box(ctx, '#261c2c', x-6*s, y-96*s, 12*s, 61*s);
+        box(ctx, '#fff4d8', x-4*s, y-92*s, 8*s, 13*s);
+        glow(ctx, x, y-85*s, 21*s, 22*s, '#ff8a1b', .9);
+        const right = screenX(184, s);
+        glow(ctx, right, y, 59*s, 34*s, '#ffc077', .52);
+        box(ctx, '#fff3bb', right-5*s, y-3*s, 10*s, 3*s);
+    }
+    const start = 96 - distance;
+    if (start > -126) {
         for (let row=0; row<2; row++) {
-            const z = start + row * 1.9;
-            for (let col=-14; col<14; col++) {
-                roadStripe(ctx, (col+0.5)*14, 14.1, scaleAt(z), scaleAt(z+1.9),
+            const z = start + row * 15;
+            for (let col=-12; col<12; col++) {
+                roadStripe(ctx, (col+0.5)*14, 14.1, scaleAt(z), scaleAt(z+15),
                     (col+row)%2 ? '#fff4eaeb' : '#090721df');
             }
         }
@@ -267,35 +299,58 @@ function wormhole(ctx, x, y, entry, t, reveal) {
     glow(ctx, x, y, 126, 126, '#7d32ff', 1 - entry);
 }
 
-function drawPlumes(ctx, car, t) {
-    const tail = car.velocity.x * -0.23;
+const NOZZLE_Y = -32;
+
+function roofRocket(ctx, car, t) {
+    const { locked, cutoff, elapsed } = car.flight;
+    if (artwork.booster.naturalWidth) {
+        disc(ctx, 0, -19, 49, 10, '#080814c9');
+        ctx.drawImage(artwork.booster, -47, -94, 94, 87);
+    }
     ctx.save();
-    ctx.translate(0, 31);
+    ctx.translate(0, artwork.booster.naturalWidth ? NOZZLE_Y : -15);
     ctx.globalCompositeOperation = 'lighter';
-    // Layer tapered plumes with a short bright core and a diffuse wake.
-    for (const side of [-1, 1]) {
-        const ox = side * 36;
-        for (const [radius, tint] of [[20,'#602bff'], [12,'#228dff'], [5,'#d4ffff']]) {
-            const length = 46 + radius * 5 + Math.sin(t*41 + side)*6;
+    if (car.isBoosting) {
+        // One short amber burn, then a much longer runaway jet. Steering
+        // bends the wake while the rack and nozzle stay bolted to the car.
+        const tail = car.velocity.x * -0.19;
+        const size = locked ? 239 : 97;
+        glow(ctx,0,0,66,53,locked ? '#31afff' : '#ff922c',0.85);
+        disc(ctx,0,0,18,16,'#fffbe3');
+        for (const [radius, tint, reach] of [
+            [21,locked ? '#8235ff' : '#ff3412',1],
+            [15,locked ? '#21caff' : '#ff9622',.82],
+            [10,'#fffadd',.56]
+        ]) {
+            const length = (size + Math.sin(t*41)*10) * reach;
             const color = ctx.createLinearGradient(0,0,0,length);
             color.addColorStop(0, tint);
-            color.addColorStop(0.35, tint+'a8');
+            color.addColorStop(.32, tint+'da');
             color.addColorStop(1, tint+'00');
-            const tip = tail * length/152 + ox*0.65;
+            const tip = tail * length/size;
             ctx.fillStyle = color;
             ctx.beginPath();
-            ctx.moveTo(ox - radius*0.55, 0);
-            ctx.quadraticCurveTo(ox - radius*1.6, 40, tip - radius, length);
-            ctx.lineTo(tip + radius, length);
-            ctx.quadraticCurveTo(ox + radius*1.6, 40, ox + radius*0.55, 0);
+            ctx.moveTo(-radius,0);
+            ctx.quadraticCurveTo(-radius*1.55,length*.35,tip,length);
+            ctx.quadraticCurveTo(radius*1.55,length*.35,radius,0);
             ctx.fill();
         }
-    }
-    for (let i = 0; i < 16; i++) {
-        const age = (t * 3.2 + i / 16) % 1;
-        const sx = (i%2 ? 36 : -36) + (i*37%61-30)*age + tail*age*age;
-        ctx.fillStyle = i%3 ? '#a6c7ffbf' : '#ff9dfac6';
-        ctx.fillRect(sx, age*142, 1.5, 2+9*age);
+        for (let i = 0; i < 16; i++) {
+            const age = (t * 3.2 + i / 16) % 1;
+            const sx = (i*37%83-41)*age + tail*age*age;
+            box(ctx,locked ? '#acfcffba' : '#ffeac2dd',sx,age*size,1.6,2+9*age);
+        }
+    } else if (cutoff) {
+        const age = elapsed - cutoff;
+        glow(ctx,0,0,50,47,'#ff7328',Math.max(0,1-age*4));
+        if (!reduce?.matches) {
+            ctx.globalAlpha = Math.max(0,1-age*1.8);
+            for (let i=0; i<13; i++) {
+                box(ctx,'#ffb849',(noise(i)-.5)*167*age,(48+noise(i+23)*105)*age,2,6);
+            }
+        }
+    } else {
+        glow(ctx,0,0,30,27,'#19caff',.18);
     }
     ctx.restore();
 }
@@ -342,7 +397,6 @@ export function chaseCar(ctx, img, car, x, y, t, space, scale = 1) {
         disc(ctx, 0, 37, 61, 10, '#090314cd');
         glow(ctx, 0, 42, 90, 29, '#491aff', car.isBoosting ? 0.78 : 0.18);
     }
-    if (car.isBoosting) drawPlumes(ctx, car, t);
     ctx.imageSmoothingQuality = 'medium';
     const row = img.naturalHeight / 3;
     const paint = CAR_TYPES.findIndex(type => type.color === car.color);
@@ -357,20 +411,17 @@ export function chaseCar(ctx, img, car, x, y, t, space, scale = 1) {
         ctx.restore();
         stockRoof(ctx, car.color);
     } else {
-        const intensity = car.isBoosting ? 0.85 + pulse : 0.34;
-        glow(ctx,0,-15,53,4,'#56c8ff',intensity);
-        glow(ctx,0,-15,38,34,'#125dff',intensity);
-        glow(ctx,0,-15,14,15,'#83ffff',intensity);
+        roofRocket(ctx, car, t);
     }
     for (const side of [-1, 1]) {
         glow(ctx,side*33,5,26,10,'#ff2618',0.75);
-        if (car.isBoosting) glow(ctx,side*36,32,15,14,'#7dfaff',0.8+pulse);
+        if (!car.alienRocket && car.isBoosting) glow(ctx,side*36,32,13,19,'#ff9542',0.75+pulse);
     }
     ctx.restore();
 }
 
 function drawClock(ctx, car, era) {
-    const m = car.flight.meters;
+    const { meters: m, locked, elapsed, cutoff } = car.flight;
     const tint = era.color;
     // Keep the centerline open below the horizon. Progress reads right to left.
     ctx.textAlign = 'center';
@@ -380,21 +431,27 @@ function drawClock(ctx, car, era) {
     ctx.fillStyle = '#08091bf2';
     ctx.fill();
     ctx.letterSpacing = '2px';
-    const jumping = car.flight.locked && PORTALS.some(gate => m >= gate.opensAt && m < gate.at);
+    const jumping = locked && PORTALS.some(gate => m >= gate.opensAt && m < gate.at);
     label(ctx, jumping ? 'REWINDING TIME' : era.name, '900 15px Arial', tint, 640, 27);
     ctx.letterSpacing = '0px';
-    label(ctx, clockText(m), 'italic 34px Impact, sans-serif', '#fff', 640, 66, 348);
     box(ctx, '#403c56', 459, 82, 362, 4);
-    const x = 821 - 362 * clamp(m / RUN_METERS, 0, 1);
-    box(ctx, tint, x, 82, 821 - x, 4);
-    for (const gate of PORTALS) box(ctx, '#fff', 821 - 362 * gate.at / RUN_METERS, 79, 2, 10);
-    for (const i of [0, 8]) line(ctx, tint, 3, x + i, 77, x + i - 6, 84, x + i, 91);
+    if (locked) {
+        label(ctx, clockText(m), 'italic 34px Impact, sans-serif', '#fff', 640, 66, 348);
+        const x = 821 - 362 * clamp(m / RUN_METERS, 0, 1);
+        box(ctx, tint, x, 82, 821 - x, 4);
+        for (const gate of PORTALS) box(ctx, '#fff', 821 - 362 * gate.at / RUN_METERS, 79, 2, 10);
+        for (const i of [0, 8]) line(ctx, tint, 3, x + i, 77, x + i - 6, 84, x + i, 91);
+    } else {
+        const gap = Math.round((car.game.car2.y - car.y) / PIXELS_PER_METER);
+        const status = gap === 0 ? 'HEAD TO HEAD' : Math.abs(gap) + (gap > 0 ? ' m AHEAD' : ' m BEHIND');
+        label(ctx, status, 'italic 34px Impact, sans-serif', '#fff', 640, 66, 348);
+        if (!cutoff) box(ctx, tint, 459, 82, 362 * Math.min(1, elapsed / NOS_READY), 4);
+    }
     ctx.textAlign = 'left';
 
     box(ctx, '#08091be8', 25, 26, 189, 101, 5);
     box(ctx, '#ff396a', 25, 26, 4, 101);
-    const locked = car.flight.locked;
-    label(ctx, locked ? 'THROTTLE STUCK' : 'ALIEN NOS', '900 15px Arial', locked ? '#ff6988' : '#70faff', 43, 51);
+    label(ctx, locked ? 'THROTTLE STUCK' : 'STREET RACE', '900 15px Arial', locked ? '#ff6988' : '#70faff', 43, 51);
     label(ctx, String(Math.floor(car.getSpeed() * 0.24)), 'italic 51px Impact, sans-serif', '#fff', 42, 106, 96);
     label(ctx, 'MPH', 'italic 900 16px Arial', '#d6dae9', 144, 105);
     if (locked) {
@@ -465,7 +522,7 @@ export class TimeRun {
         const era = ERAS[index];
         const carX = car.x + car.width / 2;
         const x = this.playerX();
-        const y = 552;
+        const y = CAR_Y;
         const scene = stage => {
             const current = ERAS[stage];
             const end = ERAS[stage + 1]?.at || RUN_METERS;
@@ -478,14 +535,18 @@ export class TimeRun {
         const rival = g.car2;
         let rivalX, rivalY, rivalScale;
         if (index === 0) {
-            drawStart(ctx, artwork.okeechobee, (g.startY - car.y) / PIXELS_PER_METER);
-            const gap = rival ? (car.y - rival.y) / PIXELS_PER_METER : -40;
-            if (gap > -19) {
+            const distance = g.startY - car.y;
+            drawStart(ctx, artwork.okeechobee, distance);
+            if (!locked && !reduce?.matches && car.getSpeed() > 250) {
+                drawSlipstream(ctx, distance / PIXELS_PER_METER, '#ffd79e', car.getSpeed());
+            }
+            const gap = rival ? car.y - rival.y : -200;
+            if (gap > -126) {
                 rivalScale = scaleAt(gap);
                 rivalX = screenX(rival.x + rival.width / 2 - 640, rivalScale);
-                rivalY = groundY(rivalScale) - 36 * rivalScale;
+                rivalY = groundY(rivalScale) - 36 * CAR_SCALE * rivalScale;
                 if (this.chassis) {
-                    chaseCar(ctx, this.chassis, rival, rivalX, rivalY, t, false, rivalScale);
+                    chaseCar(ctx, this.chassis, rival, rivalX, rivalY, t, false, CAR_SCALE * rivalScale);
                 } else {
                     ctx.save();
                     ctx.translate(rivalX - rival.x - rival.width/2, rivalY - rival.y - rival.height/2);
@@ -501,13 +562,13 @@ export class TimeRun {
             const next = ERAS[index + 1];
             if (next && m >= next.opensAt) {
                 const entry = (m - next.opensAt) / (next.at - next.opensAt);
-                wormhole(ctx, x, y, entry, t, () => scene(index + 1));
+                wormhole(ctx, x, y + NOZZLE_Y * CAR_SCALE, entry, t, () => scene(index + 1));
             }
             if (!reduce?.matches) drawSlipstream(ctx, m, era.color, car.getSpeed());
         }
         box(ctx, g.vignette, 0, 0, 1280, 720);
         if (this.chassis && !car.hasExploded) {
-            chaseCar(ctx, this.chassis, car, x, y, t, era.art === 'genesis');
+            chaseCar(ctx, this.chassis, car, x, y, t, era.art === 'genesis', CAR_SCALE);
         } else {
             ctx.save();
             ctx.translate(x - carX, y - car.y - car.height / 2);
@@ -517,14 +578,14 @@ export class TimeRun {
 
         if (!g.raceFinished) {
             if (!locked && rivalScale) {
-                driverTag(ctx, rivalX, rivalY - 65 * rivalScale, g.aiDriver.firstName, '#ff809e');
-                driverTag(ctx, x, y - 65, 'YOU', '#6bfaff');
+                driverTag(ctx, rivalX, rivalY - 54 * CAR_SCALE * rivalScale, g.aiDriver.firstName, '#ff809e');
+                driverTag(ctx, x, y - 94 * CAR_SCALE - 20, 'YOU', '#6bfaff');
             }
             drawClock(ctx, car, era);
             drawReaction(ctx, m);
-            if (g.raceStarted && (!locked || m < 116)) {
+            if (car.flight.elapsed >= NOS_READY && m < 116) {
                 const cue = locked ? 'NOS FAILURE   /   STEER ONLY' :
-                    car.isBoosting ? 'RELEASE SHIFT' : 'TAP SHIFT TO FIRE NOS';
+                    car.flight.cutoff ? 'NOS OFF' : car.isBoosting ? 'NOS' : 'NOS READY   /   SHIFT';
                 box(ctx, '#100b21e5', 446, 121, 388, 50, 6);
                 ctx.textAlign = 'center';
                 label(ctx, cue, 'italic 26px Impact, sans-serif', locked ? '#ff9fbd' : '#beffff', 640, 155);

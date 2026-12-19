@@ -1,11 +1,12 @@
 // All three eras share a vanishing point and front bumper (z = 0).
 import { glow } from './lighting.js?v=10';
 import { clamp } from './utils.js?v=7';
-import { laneOffset, racerAt } from './time-course.js?v=18';
+import { HAZARD_HALF_WIDTH, laneOffset, racerAt, visibleHazard } from './time-course.js?v=25';
 
 const HORIZON = 176;
 export const scaleAt = z => 40 / (40 + z);
-export const screenX = (offset, scale) => 640 + offset * 1.65 * scale;
+export const ROAD_SCALE = 2.54;
+export const screenX = (offset, scale) => 640 + offset * ROAD_SCALE * scale;
 export const screenY = scale => HORIZON + 334 * scale;
 
 function surface(w, h) {
@@ -117,7 +118,7 @@ export function makeTerrain(img, jungle) {
     const depth = y => 40 * (334 / (y - HORIZON) - 1);
     for (let y = 226; y < 720; y += 3) {
         const scale = (y + 1.5 - HORIZON) / 334;
-        const w = scale * (jungle ? 1030 : 590);
+        const w = scale * ROAD_SCALE * (jungle ? 624 : 358);
         strips.push({ y, w, v: depth(y) * texels, height: (depth(y) - depth(y+3)) * texels,
             opacity: Math.min(1, (y - 226) / 74) * (jungle ? 0.9 : 0.96) });
     }
@@ -188,7 +189,7 @@ function drawRacer(ctx, racer, img, t) {
     const s = scaleAt(racer.lead);
     const x = screenX(racer.x, s), floor = screenY(s);
     const dino = racer.name === 'pursuit';
-    const size = (dino ? 180 : 158) * s;
+    const size = (dino ? 214 : 184) * s;
     const cw = img.naturalWidth / 2, ch = img.naturalHeight / 3;
     const frame = Math.floor(t * (dino ? 13 : 16)) % 6;
     ctx.save();
@@ -255,28 +256,31 @@ function newbornStar(ctx, x, y, s, z, t, lane) {
     ctx.restore();
 }
 
+const OBSTACLE_RADIUS = HAZARD_HALF_WIDTH * ROAD_SCALE;
+
 function drawObstacle(ctx, obj, z, img, t) {
     const s = scaleAt(z);
     const x = screenX(laneOffset(obj.lane), s), y = screenY(s);
     const star = obj.kind === 'star';
     if (star) {
-        newbornStar(ctx, x, y-48*s, s, z, t, obj.lane);
+        newbornStar(ctx, x, y-OBSTACLE_RADIUS*s, s * OBSTACLE_RADIUS / 63, z, t, obj.lane);
     } else {
         ctx.fillStyle = '#11091ad4';
         ctx.beginPath();
-        ctx.ellipse(x,y-5*s,51*s,13*s,0,0,Math.PI*2);
+        ctx.ellipse(x,y-7*s,OBSTACLE_RADIUS*s,23*s,0,0,Math.PI*2);
         ctx.fill();
-        glow(ctx,x,y-19*s,81*s,45*s,'#ff1637',0.6);
+        glow(ctx,x,y-19*s,OBSTACLE_RADIUS*1.4*s,58*s,'#ff1637',0.6);
         if (img.naturalWidth) {
             const w = img.naturalWidth/2, h = img.naturalHeight/2;
-            const variant = (obj.lane + obj.meters) % 2;
-            const size = (obj.kind === 'carriage' ? 110 : 98)*s;
+            const variant = (Math.floor(obj.lane) + obj.meters) % 2;
+            const size = OBSTACLE_RADIUS * (obj.kind === 'carriage' ? 2.2 : 2.05) * s;
             ctx.drawImage(img,w*variant,obj.kind === 'carriage' ? 0 : h,w,h,
                 x-size/2,y-size,size,size);
         } else {
             // A slow image request must never leave an invisible obstacle.
             ctx.fillStyle = '#ff5342';
-            ctx.fillRect(x-36*s,y-75*s,72*s,75*s);
+            const r = OBSTACLE_RADIUS * s;
+            ctx.fillRect(x-r,y-2*r,2*r,2*r);
         }
     }
 }
@@ -286,15 +290,16 @@ function drawObstacle(ctx, obj, z, img, t) {
 function markDanger(ctx, obj, z) {
     const s = scaleAt(z);
     const x = screenX(laneOffset(obj.lane), s), y = screenY(s);
-    ctx.lineWidth = Math.max(1.7,4*s);
+    const r = OBSTACLE_RADIUS * s;
+    ctx.lineWidth = Math.max(1.8,5*s);
     ctx.strokeStyle = '#ff4948';
     ctx.beginPath();
     for (const side of [-1,1]) {
         for (const end of [-1,1]) {
-            const top = y-50*s + end*48*s;
-            ctx.moveTo(x+side*37*s, top);
-            ctx.lineTo(x+side*54*s, top);
-            ctx.lineTo(x+side*54*s, top-end*17*s);
+            const top = y-r + end*r;
+            ctx.moveTo(x+side*.73*r, top);
+            ctx.lineTo(x+side*r, top);
+            ctx.lineTo(x+side*r, top-end*.27*r);
         }
     }
     ctx.stroke();
@@ -303,22 +308,17 @@ function markDanger(ctx, obj, z) {
 export function drawCourse(ctx, meters, course, era, art, t) {
     ctx.save();
     ctx.imageSmoothingQuality = 'medium';
-    let racer = racerAt(course, era, meters);
-    for (let i = course.hazards.length - 1; i >= 0; i--) {
-        const obj = course.hazards[i];
-        const z = obj.meters - meters;
-        if (z < -17 || z > 156 || obj.kind !== era.hazard) continue;
-        if (racer && racer.lead > z) {
-            drawRacer(ctx, racer, art[racer.name], t);
-            racer = null;
-        }
+    const racer = racerAt(course, era, meters);
+    const obj = visibleHazard(course, era, meters);
+    const z = obj ? obj.meters - meters : Infinity;
+    if (racer && racer.lead > z) drawRacer(ctx, racer, art[racer.name], t);
+    if (obj) {
+        ctx.globalAlpha = clamp(1 + z / 9, 0, 1);
         drawObstacle(ctx, obj, z, art.obstacles, t);
+        ctx.globalAlpha = 1;
     }
-    if (racer) drawRacer(ctx, racer, art[racer.name], t);
-    for (const obj of course.hazards) {
-        const z = obj.meters - meters;
-        if (obj.kind === era.hazard && z >= -17 && z <= 156) markDanger(ctx, obj, z);
-    }
+    if (racer && racer.lead <= z) drawRacer(ctx, racer, art[racer.name], t);
+    if (obj && z >= 0) markDanger(ctx, obj, z);
     ctx.restore();
 }
 
@@ -334,7 +334,7 @@ export function drawSlipstream(ctx, m, color, speed) {
         const side = n % 2 === 0 ? 1 : -1;
         const offset = (232 + n * 183 % 585) * side;
         const lift = (n * 491 % 935) - 440;
-        if (Math.abs(offset) * 1.65 * far > 644 || lift * far < -180 || lift * far > 548) continue;
+        if (Math.abs(offset) * ROAD_SCALE * far > 644 || lift * far < -180 || lift * far > 548) continue;
         ctx.globalAlpha = (0.10 + n % 7 * 0.054) * (0.53 + 0.47 * amount);
         ctx.lineWidth = 0.6 + s * 1.9;
         ctx.strokeStyle = n % 3 ? color : '#fff';

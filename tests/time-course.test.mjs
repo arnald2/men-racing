@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCourse, equipRocket, updateRocket, updateTimeRun, racerAt, eraAt, laneOffset,
-    yearsAgo, ERAS, PORTALS, PIXELS_PER_METER, RUN_METERS } from '../web_build/time-course.js';
+import { createCourse, equipRocket, updateRocket, updateTimeRun, racerAt, eraAt, laneOffset, visibleHazard,
+    yearsAgo, ERAS, PORTALS, PIXELS_PER_METER, DRAG_CAR_WIDTH, HAZARD_HALF_WIDTH, RUN_METERS } from '../web_build/time-course.js';
 import { nextLateralSpeed, PHYSICS_STEP as dt } from '../web_build/motion.js';
 
 function setup() {
@@ -10,7 +10,7 @@ function setup() {
         playerDriver: {}, endRace(driver) { this.winner = driver; }
     };
     const car = game.car1 = {
-        game, x: 560, y: 600, width: 44, speed: 0, temperature: 0,
+        game, x: 640 + laneOffset(1) - DRAG_CAR_WIDTH / 2, y: 600, width: DRAG_CAR_WIDTH, speed: 0, temperature: 0,
         getSpeed() { return this.speed; },
         explode(reason) { this.hasExploded = true; this.reason = reason; }
     };
@@ -23,53 +23,78 @@ function tick(car, shift = false, brake = false, steer = 0) {
     car.prevX = car.x;
     if (car.flight.locked) {
         car.vx = nextLateralSpeed(car, car.vx || 0, car.speed, steer, dt);
-        car.x = Math.max(476, Math.min(760, car.x + car.vx * dt));
+        car.x = Math.max(476, Math.min(804 - car.width, car.x + car.vx * dt));
     }
     car.y -= car.speed * dt;
     updateTimeRun(car.game);
 }
 
-test('The first NOS shutoff launches the rocket, regardless of runway distance', () => {
-    for (const frames of [1, 22, 55]) {
-        const car = setup();
-        for (let i = 0; i < frames; i++) tick(car, true);
-        assert.equal(car.flight.locked, false);
-        assert.equal(car.flight.meters, 0);
-        const origin = car.y;
-        tick(car);
-        assert.equal(car.flight.locked, true);
-        assert.equal(car.flight.originY, origin);
-        assert.equal(car.game.finishLineY, origin - RUN_METERS * PIXELS_PER_METER);
-        assert.ok(car.flight.meters > 0 && car.flight.meters < 1);
-    }
+function launch(car, shift = false, brake = false) {
+    for (let n = 0; n < 500 && !car.flight.locked; n++) tick(car, shift, brake);
+    assert.ok(car.flight.locked);
+}
+
+test('Okeechobee reaches racing speed immediately on gas while NOS stays off', () => {
+    const car = setup();
+    for (let i = 0; i < 20; i++) tick(car);
+    assert.ok(car.getSpeed() * .24 >= 145);
+    assert.ok(car.y < 500);
+    assert.equal(car.isBoosting, false);
 });
 
-test('A buffered tap, holding NOS, braking and doing nothing all lead to a malfunction', () => {
-    for (const [tap, shift, brake, frames] of [
-        [true, false, false, 2], [false, true, false, 74], [false, true, true, 2],
-        [false, false, true, 110], [false, false, false, 155]
-    ]) {
+test('The opening race lasts five seconds even if Shift is already held or tapped', () => {
+    for (const [tap, shift, brake] of [[true,false,false], [false,true,false], [false,true,true]]) {
         const car = setup();
         car.flight.tapped = tap;
-        for (let i = 0; i < frames; i++) tick(car, shift, brake);
-        assert.equal(car.flight.locked, true);
+        for (let i = 0; i < 299; i++) {
+            tick(car, shift, brake);
+            assert.ok(!car.isBoosting && !car.flight.locked);
+            assert.equal(car.flight.meters, 0);
+        }
+        tick(car, shift, brake);
+        tick(car, shift, brake);
+        assert.ok(car.isBoosting && !car.flight.auto);
+        launch(car, shift, brake);
+        assert.ok(car.flight.elapsed >= 6.1 && car.flight.elapsed < 6.9);
     }
 });
 
-test('Releasing Shift during the automatic starter burst triggers immediate lock', () => {
+test('With no input the starter fires once, then the engine sputters before lock', () => {
+    for (const brake of [false, true]) {
+        const car = setup();
+        for (let n = 0; n < 374; n++) tick(car, false, brake);
+        assert.equal(car.isBoosting, false);
+        for (let n = 0; n < 3; n++) tick(car, false, brake);
+        assert.ok(car.flight.auto && car.isBoosting);
+        launch(car, false, brake);
+        assert.ok(car.flight.elapsed >= 7.4 && car.flight.elapsed < 7.8);
+    }
+});
+
+test('A fresh NOS tap fires immediately once ready. A second tap cannot cancel the cutoff', () => {
     const car = setup();
-    for (let i = 0; i < 105; i++) tick(car);
-    assert.equal(car.flight.auto, true);
+    for (let i = 0; i < 330; i++) tick(car);
     tick(car, true);
-    assert.equal(car.flight.locked, false);
-    tick(car);
-    assert.equal(car.flight.locked, true);
+    assert.ok(car.isBoosting);
+    for (let i = 0; i < 40; i++) tick(car);
+    assert.ok(car.flight.cutoff && !car.isBoosting);
+    const speed = car.speed;
+    for (let i = 0; i < 22; i++) {
+        tick(car, true);
+        assert.ok(!car.isBoosting && !car.flight.locked);
+        assert.equal(car.flight.meters, 0);
+    }
+    assert.ok(car.speed < speed);
+    launch(car, true);
+    assert.ok(car.flight.elapsed - car.flight.cutoff >= .6);
+    assert.equal(car.flight.originY, car.y + car.speed * dt);
+    assert.equal(car.game.finishLineY, car.flight.originY - RUN_METERS * PIXELS_PER_METER);
+    assert.ok(car.flight.meters > 0 && car.flight.meters < 1);
 });
 
 test('After launch neither brakes nor Shift interrupt thrust or add heat', () => {
     const car = setup();
-    tick(car, true);
-    tick(car);
+    launch(car);
     for (let i = 0; i < 125; i++) {
         const speed = car.speed;
         tick(car, i % 3 === 0, i % 2 === 0);
@@ -91,7 +116,7 @@ test('The rival stays on the street when the rocket leaves Hialeah', () => {
     const car = setup();
     const rival = car.game.car2 = {};
     car.game.aiDriver = {};
-    tick(car, true);
+    launch(car);
     for (let frame = 0; frame < 60 && car.flight.meters < PORTALS[0].at; frame++) {
         assert.equal(car.game.car2, rival);
         tick(car);
@@ -105,7 +130,7 @@ test('Each era gets faster and the final surge follows the last star', () => {
     const car = setup();
     const last = car.game.timeCourse.hazards.at(-1).meters;
     car.game.timeCourse.hazards = [];
-    tick(car, true);
+    launch(car);
     let beforeSurge;
     for (let frame = 0; frame < 1800 && !car.hasFinished; frame++) {
         const previousSpeed = car.speed;
@@ -117,7 +142,7 @@ test('Each era gets faster and the final surge follows the last star', () => {
     assert.ok(car.speed > beforeSurge * 1.35);
 });
 
-test('Obstacle rows leave two or more exits and space for the wormhole transitions', () => {
+test('Each crossing has one big obstacle, two clear lanes and time to steer', () => {
     const rows = new Map();
     for (const h of createCourse().hazards) {
         assert.equal(h.kind, ERAS[eraAt(h.meters)].hazard);
@@ -128,19 +153,33 @@ test('Obstacle rows leave two or more exits and space for the wormhole transitio
     }
     let last = 0;
     for (const [m, lanes] of rows) {
-        assert.ok(m - last >= 90 && lanes.length <= 2);
+        assert.ok(m - last >= 90);
+        assert.equal(lanes.length, 1);
+        const exits = [0, 1, 2, 3].filter(i =>
+            Math.abs(laneOffset(i) - laneOffset(lanes[0])) >= HAZARD_HALF_WIDTH + DRAG_CAR_WIDTH / 2);
+        assert.equal(exits.length, 2);
         last = m;
+    }
+});
+
+test('Only the nearest obstacle is shown until it clears the car', () => {
+    const course = createCourse();
+    for (const h of course.hazards) {
+        const era = ERAS[eraAt(h.meters)];
+        for (const distance of [80, 20, 0, -6]) {
+            assert.equal(visibleHazard(course, era, h.meters - distance), h);
+        }
+        assert.notEqual(visibleHazard(course, era, h.meters + 10), h);
     }
 });
 
 test('Crossing any obstructed lane is fatal even when a step skips past the obstacle', () => {
     for (const h of createCourse().hazards) {
         const car = setup();
-        tick(car, true);
-        tick(car);
+        launch(car);
         car.flight.meters = h.meters - 0.25;
         car.y = car.flight.originY - (h.meters + 1.75) * PIXELS_PER_METER;
-        car.prevX = 640 + laneOffset(h.lane) - car.width / 2 + 41;
+        car.prevX = 640 + laneOffset(h.lane) + HAZARD_HALF_WIDTH - 2;
         car.x = car.prevX + 6;
         updateTimeRun(car.game);
         assert.equal(car.reason, 'CRASH');
@@ -149,11 +188,29 @@ test('Crossing any obstructed lane is fatal even when a step skips past the obst
     }
 });
 
+test('Both sides of a wide obstacle allow a clean pass just outside its edge', () => {
+    for (const lane of [.5, 1.5, 2.5]) {
+        for (const side of [-1, 1]) {
+            const car = setup();
+            launch(car);
+            const h = car.game.timeCourse.hazards.find(obj => obj.lane === lane);
+            const offset = HAZARD_HALF_WIDTH + car.width / 2 + 1;
+            car.x = 640 + laneOffset(lane) + side * offset - car.width / 2;
+            if (car.x < 476 || car.x > 804 - car.width) continue;
+            car.prevX = car.x;
+            car.flight.meters = h.meters - .5;
+            car.y = car.flight.originY - h.meters * PIXELS_PER_METER;
+            updateTimeRun(car.game);
+            assert.ok(!car.hasExploded);
+        }
+    }
+});
+
 test('The solo course can be completed using steering at full rocket speed', () => {
     const car = setup();
-    tick(car, true);
+    launch(car);
     const rows = [...new Set(car.game.timeCourse.hazards.map(h => h.meters))];
-    const route = [2, 1, 0, 1, 2, 3, 1, 1, 2, 2, 3, 3, 2, 2, 1, 1, 0];
+    const route = [2, 1, 0, 2, 1, 2, 1, 0, 2, 1, 2, 1, 2, 3];
     for (let frame = 0; frame < 1800 && !car.hasFinished; frame++) {
         const i = rows.findIndex(m => m > car.flight.meters);
         const target = 640 + laneOffset(route[i]);
@@ -181,7 +238,7 @@ test('The horse and T. rex race on the course and pass through open gaps', () =>
             assert.ok(r.distance > prev && Math.abs(r.x) <= 128);
             for (const h of course.hazards) {
                 if (h.meters > prev && h.meters <= r.distance && h.kind === era.hazard) {
-                    assert.ok(Math.abs(laneOffset(h.lane) - r.x) >= 80);
+                    assert.ok(Math.abs(laneOffset(h.lane) - r.x) >= HAZARD_HALF_WIDTH + 30);
                 }
             }
             prev = r.distance;

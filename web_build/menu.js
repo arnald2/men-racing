@@ -1,4 +1,4 @@
-import { Car } from './car.js?v=22';
+import { Car } from './car.js?v=25';
 import { CAR_TYPES } from './utils.js?v=7';
 import { drawDriverPortrait } from './drivers.js?v=18';
 import { glow } from './lighting.js?v=10';
@@ -10,6 +10,7 @@ const rowStep = 119;
 const raceTop = 605;
 
 export function menuHit(x, y) {
+    if (x >= 940 && x <= 1225 && y >= 34 && y <= 88) return 'camera';
     if (x >= 544 && x <= 898 && y >= raceTop && y < raceTop + 64) return 'level2';
     if (y >= 165 && y <= 192) {
         if (x >= 444 && x <= 476) return 'prev';
@@ -95,7 +96,7 @@ function driverRow(ctx, car, index, selected, time) {
     ctx.restore();
 }
 
-export function drawMenu(ctx, selected) {
+export function drawMenu(ctx, selected, chase) {
     const time = performance.now() / 1000;
     ctx.save();
     ctx.fillStyle = '#040b1b';
@@ -113,6 +114,19 @@ export function drawMenu(ctx, selected) {
     ctx.letterSpacing = '3px';
     ctx.fillText('W 49TH ST   /   HIALEAH, FL', 74, 48);
     ctx.letterSpacing = '0px';
+    panel(ctx, 940, 34, 285, 54, 11);
+    ctx.fillStyle = '#070f27ed';
+    ctx.fill();
+    ctx.strokeStyle = '#6beaffad';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = '#71eaff';
+    ctx.font = '900 14px Arial';
+    ctx.fillText('LEVEL 1', 962, 66);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'italic 23px Impact, "Arial Black", sans-serif';
+    ctx.fillText(chase ? 'CHASE CAM' : 'TOP VIEW', 1037, 69, 113);
+    key(ctx, 'V', 1169, 47, 32);
     ctx.save();
     ctx.translate(58, 137);
     ctx.transform(1, 0, -0.19, 1, 0, 0);

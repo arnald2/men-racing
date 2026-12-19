@@ -1,8 +1,8 @@
 // --- car.js ---
-import { updateRocket } from './time-course.js?v=18';
+import { updateRocket } from './time-course.js?v=25';
 import { drawRocket } from './alien-rocket.js?v=18';
 import { carLight, glow, headlights, reflect } from './lighting.js?v=10';
-import { nextSpeed, nextLateralSpeed } from './motion.js?v=11';
+import { STREET_ACCELERATION, nextSpeed, nextLateralSpeed } from './motion.js?v=25';
 import { randRange, clamp } from './utils.js?v=7';
 import { ParticleSystem } from './particles.js?v=10';
 import { Input } from './input.js?v=8';
@@ -70,8 +70,8 @@ export class Car {
 
         // Physics (High-Speed Drag & Street Weaving)
         this.velocity = { x: 0, y: 0 };
-        this.baseAcceleration = 460.0;
-        this.brakeDeceleration = 780.0;
+        this.baseAcceleration = STREET_ACCELERATION;
+        this.brakeDeceleration = 1100;
         this.maxSpeed = 520.0;
         this.boostMaxSpeed = 880.0;
         this.steerPower = 1800.0;
@@ -216,8 +216,8 @@ export class Car {
             this.emitTireSmoke(false);
         }
 
-        // The street chase renderer draws its own boost and engine heat.
-        if (this.game.level === 1 && this.game.streetRun) return;
+        // Both chase cameras draw their own boost and engine heat.
+        if (this.game.level === 2 || this.game.streetRun) return;
 
         // Dual Exhaust Booster Emitter + Wheelie Tail Sparks
         if (isBoosting) {

@@ -1,17 +1,17 @@
 // --- main.js ---
 import { selectMusic, rocketDrop } from './music.js?v=20';
 import { shopsForBlock, paintShops, paintFoodTruck, streetSigns } from './roadside.js?v=21';
-import { StreetRun } from './street-run.js?v=22';
-import { drawMenu, menuHit } from './menu.js?v=22';
-import { createCourse, equipRocket, updateTimeRun, RUN_METERS, PIXELS_PER_METER } from './time-course.js?v=18';
-import { TimeRun, drawPrologue, prologueHit, loadTimeArt } from './time-art.js?v=21';
+import { StreetRun } from './street-run.js?v=25';
+import { drawMenu, menuHit } from './menu.js?v=25';
+import { createCourse, equipRocket, updateTimeRun, DRAG_CAR_WIDTH, laneOffset, RUN_METERS, PIXELS_PER_METER } from './time-course.js?v=25';
+import { TimeRun, drawPrologue, prologueHit, loadTimeArt } from './time-art.js?v=25';
 import { glow, lightStreet, makeRoad, reflect } from './lighting.js?v=10';
 import { CAR_TYPES, randRange, clamp } from './utils.js?v=7';
 import { Input } from './input.js?v=8';
-import { PHYSICS_STEP } from './motion.js?v=11';
+import { PHYSICS_STEP } from './motion.js?v=25';
 import { resolveRacerContact } from './contact.js?v=10';
-import { Car } from './car.js?v=22';
-import { AIController } from './ai.js?v=18';
+import { Car } from './car.js?v=25';
+import { AIController } from './ai.js?v=25';
 import { ParticleSystem } from './particles.js?v=10';
 import {
     drawVictory,
@@ -53,6 +53,7 @@ class Game {
             const hit = hitTest(event);
             if (hit === 'race') this.startRace();
             else if (hit === 'level2') this.showPrologue();
+            else if (hit === 'camera') this.toggleCamera();
             else if (hit === 'menu') this.returnToMenu();
             else if (hit === 'prev') this.cycleDriver(-1);
             else if (hit === 'next') this.cycleDriver(1);
@@ -63,7 +64,9 @@ class Game {
         window.addEventListener('keydown', event => {
             if (event.repeat || event.ctrlKey || event.metaKey || event.altKey ||
                 event.target instanceof HTMLButtonElement) return;
-            if (event.key === '2' && (this.gameState === 'MENU' || this.canAdvance())) {
+            if (this.gameState === 'MENU' && event.key.toLowerCase() === 'v') {
+                this.toggleCamera();
+            } else if (event.key === '2' && (this.gameState === 'MENU' || this.canAdvance())) {
                 this.showPrologue();
             } else if (this.gameState === 'PROLOGUE' && event.key === 'Enter') {
                 this.startRace(2);
@@ -90,9 +93,8 @@ class Game {
         this.vignette.addColorStop(0.7, '#0308203a');
         this.vignette.addColorStop(1, '#010418bc');
         this.roadX = this.canvas.width / 2 - this.roadWidth / 2;
-        this.streetRun = new URLSearchParams(location.search).get('camera') === 'classic'
-            ? null : new StreetRun(this);
-        if (!this.streetRun) this.asphalt = this.ctx.createPattern(makeRoad(this.roadWidth), 'repeat');
+        this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+        this.setCamera(new URLSearchParams(location.search).get('camera') === 'chase');
         this.overpassY = -4580;
         this.overpassHeight = 310;
 
@@ -207,8 +209,10 @@ class Game {
         if (this.level === 2) {
             // A drag start on Okeechobee. The rival has ordinary, limited NOS.
             this.aiController = null;
-            this.car2.baseAcceleration = 900;
-            this.car2.maxSpeed = 345;
+            this.car1.width = this.car2.width = DRAG_CAR_WIDTH;
+            this.car1.x = 640 + laneOffset(1) - DRAG_CAR_WIDTH / 2;
+            this.car2.x = 640 + laneOffset(2) - DRAG_CAR_WIDTH / 2;
+            this.car2.maxSpeed = 535;
             this.car2.boostMaxSpeed = 970;
             this.car2.rocketBoostPower = 1800;
             equipRocket(this.car1);
@@ -242,6 +246,17 @@ class Game {
         this.lastInputTime = 0;
         this.ui.centerMsg.textContent = "";
         document.getElementById('ui-layer').style.display = 'none';
+    }
+
+    setCamera(chase) {
+        this.gridQueue = null;
+        if (chase) this.chaseView ??= new StreetRun(this);
+        else this.asphalt ??= this.ctx.createPattern(makeRoad(this.roadWidth), 'repeat');
+        this.streetRun = chase ? this.chaseView : null;
+    }
+
+    toggleCamera() {
+        this.setCamera(!this.streetRun);
     }
 
     cycleDriver(step) {
@@ -725,7 +740,7 @@ class Game {
 
         // Countdown
         if (this.gameState === 'RACING' && !this.raceStarted && !this.raceFinished) {
-            this.countdownTime -= dt;
+            this.countdownTime -= this.level === 2 ? 2 * dt : dt;
             if (this.countdownTime <= 0) {
                 this.raceStarted = true;
                 this.ui.centerMsg.textContent = "";
@@ -741,9 +756,10 @@ class Game {
         if (this.level === 2) {
             if (!wasLocked && this.car1.flight.locked) rocketDrop();
             if (this.car2) {
-                const { locked, burst } = this.car1.flight;
+                const { locked, elapsed } = this.car1.flight;
+                this.car2.baseAcceleration = elapsed < .42 ? 2550 : 1575;
                 this.car2.aiAccelerate = true;
-                this.car2.aiBoost = burst > 0 && !locked;
+                this.car2.aiBoost = this.car1.isBoosting && !locked;
                 this.car2.update(dt);
                 if (!locked) resolveRacerContact(this.car1, this.car2);
             }
@@ -764,9 +780,9 @@ class Game {
         } else {
             const p1Speed = this.car1.getSpeed();
             const boosting = this.car1.isBoosting && !this.car1.blocked;
-            const targetBlur = boosting
+            const targetBlur = this.reducedMotion.matches ? 0 : boosting
                 ? clamp((p1Speed - 280) / 520, 0.45, 1.0)
-                : clamp((p1Speed - 420) / 350, 0.0, 0.35);
+                : clamp((p1Speed - 75) / 1020, 0, 0.34);
             this.speedBlurAmount += (targetBlur - this.speedBlurAmount) * Math.min(1, dt * 8.0);
 
             const targetCamLead = boosting ? 75.0 : clamp((p1Speed - 250) * 0.12, 0, 35);
@@ -2213,7 +2229,7 @@ class Game {
         const h = this.canvas.height;
         const intensity = this.speedBlurAmount;
         const isBoosting = this.car1 && this.car1.isBoosting;
-        const time = performance.now() * 0.025;
+        const distance = this.startY - this.car1.y;
 
         ctx.save();
 
@@ -2233,9 +2249,9 @@ class Game {
         ctx.lineWidth = isBoosting ? 2.4 : 1.5;
 
         for (let i = 0; i < streakCount; i++) {
-            const seed = (i * 97.3 + time * 35) % 1000;
+            const seed = i * 97.3 + distance * 1.4;
             const side = i % 2 === 0 ? -1 : 1;
-            const distFromCenter = 150 + ((i * 53) % 460);
+            const distFromCenter = 186 + ((i * 53) % 440);
             const sx = w / 2 + side * distFromCenter;
             const sy = ((seed * 1.9) % (h + 260)) - 130;
             const sLen = (90 + (i % 5) * 45) * intensity;
@@ -2604,7 +2620,7 @@ class Game {
             return;
         }
         if (this.gameState === 'MENU') {
-            drawMenu(this.ctx, this.selectedCarIndex);
+            drawMenu(this.ctx, this.selectedCarIndex, !!this.streetRun);
             this.prepareGrid();
             return;
         }

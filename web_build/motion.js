@@ -1,6 +1,13 @@
 import { FRICTION, DRAG, clamp } from './utils.js?v=7';
 
 export const PHYSICS_STEP = 1 / 60;
+export const STREET_ACCELERATION = 735;
+
+// Equilibrium speed under continuous gas, before the speed limiter.
+export function cruiseSpeed(car) {
+    const retained = FRICTION * DRAG;
+    return Math.min(car.maxSpeed, car.baseAcceleration * PHYSICS_STEP * retained / (1 - retained));
+}
 
 // Used by both racers and by the rival's short look ahead. Speeds here are
 // positive in the direction of the finish line, which is up the screen.

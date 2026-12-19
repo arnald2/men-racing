@@ -11,6 +11,8 @@ export const ERAS = [
 ];
 export const PORTALS = ERAS.slice(1);
 export const LANE_WIDTH = 85;
+export const DRAG_CAR_WIDTH = 64;
+export const HAZARD_HALF_WIDTH = 55;
 export const laneOffset = i => (i - 1.5) * LANE_WIDTH;
 export const eraAt = m => ERAS.findLastIndex(era => m >= era.at);
 
@@ -33,22 +35,25 @@ export function yearsAgo(m) {
 export function createCourse() {
     const hazards = [];
     const routes = { gallop: [], pursuit: [] };
-    // Each row sets its distance, blocked lanes, and the route taken by
-    // the local racer. Neither the horse nor the T. rex is a lethal obstacle.
-    for (const [meters, lanes, passingLane] of [
-        [204, [1], 3], [315, [0, 3], 2], [413, [1, 2], 3], [510, [0, 2], 3], [600, [1, 3], 2],
-        [843, [0, 1], 2], [945, [2, 3], 1], [1045, [0, 2], 1], [1145, [1, 3], 0],
-        [1245, [0, 3], 1], [1340, [1, 2], 0],
-        [1580, [0, 2]], [1680, [1, 3]], [1780, [0, 1]], [1880, [2, 3]],
-        [1980, [0, 3]], [LAST_STAR, [1, 2]]
+    // A single wide object straddles two adjacent lanes. Give the local
+    // racer an open lane at each crossing. The animal is safe to pass.
+    for (const [meters, lane, passingLane] of [
+        [204, .5, 3], [315, 2.5, 1], [413, 1.5, 0], [510, .5, 2], [600, 2.5, 1],
+        [843, .5, 2], [965, 2.5, 1], [1090, 1.5, 0], [1215, .5, 2], [1340, 2.5, 1],
+        [1580, .5], [1740, 2.5], [1910, .5], [LAST_STAR, 1.5]
     ]) {
         const era = ERAS[eraAt(meters)];
         if (era.racer) routes[era.racer].push({ meters, x: laneOffset(passingLane) });
-        for (const lane of lanes) {
-            hazards.push({ kind: era.hazard, lane, meters });
-        }
+        hazards.push({ kind: era.hazard, lane, meters });
     }
     return { hazards, routes, entryLanes: {} };
+}
+
+// Show just one threat at a time, including the last few meters as it
+// passes the front bumper. Space the later objects farther apart at speed.
+export function visibleHazard(course, era, meters) {
+    return course.hazards.find(obj => obj.kind === era.hazard &&
+        obj.meters > meters - 9 && obj.meters <= meters + 166);
 }
 
 function smooth(t) {
@@ -78,36 +83,52 @@ export function racerAt(course, era, meters) {
     return { x, lead, distance, name: era.racer };
 }
 
+export const NOS_READY = 5;
+const AUTO_BURST = 6.25;
+const MISFIRE = 0.6;
+
 export function equipRocket(car) {
     car.alienRocket = true;
-    car.flight = { elapsed: 0, burst: 0, auto: false, locked: false, tapped: false, meters: 0 };
+    car.flight = { elapsed: 0, burst: 0, cutoff: 0, auto: false, locked: false, tapped: false, meters: 0 };
 }
 
 export function updateRocket(car, dt, shift, brake) {
     const f = car.flight;
     f.elapsed += dt;
-    if (!f.locked) {
-        // A short tap is buffered between physics ticks. If the driver never
-        // touches NOS, the starter fires a single automatic burst on the runway.
-        if (shift || f.tapped) f.auto = false;
-        else if (!f.burst && f.elapsed >= 1.65) f.auto = true;
-        const firing = shift || f.tapped || f.auto;
-        f.tapped = false;
-        if (f.burst > 0 && (brake || !firing || f.burst >= (f.auto ? 0.85 : 1.15))) {
+    if (!f.locked && f.cutoff) {
+        // The first burst dies completely. The second ignition is uncommanded.
+        if (f.elapsed - f.cutoff >= MISFIRE) {
             f.locked = true;
             car.blocked = false;
             f.originY = car.y;
             car.game.finishLineY = car.y - RUN_METERS * PIXELS_PER_METER;
             car.steerPower = 3350;
             car.maxSteerSpeed = 430;
-        } else if (firing) {
-            f.burst += dt;
+        }
+    } else if (!f.locked) {
+        // Keep even a one-tick input through the opening drag race.
+        if (shift) f.tapped = true;
+        if (!f.burst && f.elapsed >= NOS_READY && (f.tapped || f.elapsed >= AUTO_BURST)) {
+            f.auto = !f.tapped;
+            f.burst = dt;
+        } else if (f.burst) {
+            if (shift) f.auto = false;
+            const released = brake || (!f.auto && !shift);
+            if ((released && f.burst >= 0.55) || f.burst >= (f.auto ? 0.85 : 1.15)) {
+                f.cutoff = f.elapsed;
+                f.burst = 0;
+            } else {
+                f.burst += dt;
+            }
         }
     }
     car.isAccelerating = true;
     car.isBoosting = f.locked || f.burst > 0;
     car.isBraking = false;
-    if (!f.locked) return Math.min(f.burst ? 1040 : 345, car.getSpeed() + dt * (f.burst ? 1800 : 540));
+    if (!f.locked) {
+        if (f.cutoff) return Math.max(620, car.getSpeed() - 640 * dt);
+        return Math.min(f.burst ? 1040 : 620, car.getSpeed() + dt * (f.burst ? 1800 : 1950));
+    }
 
     // Build speed continuously, then let it run away past the last star.
     const progress = f.meters / RUN_METERS;
@@ -141,7 +162,7 @@ export function updateTimeRun(game) {
         const t = (obj.meters - previous) / (f.meters - previous);
         const x = car.prevX + (car.x - car.prevX) * t + car.width / 2;
         const center = game.roadX + game.roadWidth / 2 + laneOffset(obj.lane);
-        if (Math.abs(x - center) < 43) {
+        if (Math.abs(x - center) < HAZARD_HALF_WIDTH + car.width / 2) {
             f.hit = obj.kind;
             car.explode('CRASH');
             return;
