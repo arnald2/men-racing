@@ -1,15 +1,26 @@
 // Rocket ignition starts the solo course. The timing of the first NOS
 // attempt must not change the distance to the first obstacle.
 export const PIXELS_PER_METER = 20;
-export const RUN_METERS = 2200;
-const LAST_STAR = 2080;
+// Each tunnel gets about three seconds of clear track. Successive tunnels
+// cover more ground since the rocket is moving faster at each entrance.
 export const ERAS = [
     { at: 0, name: 'OKEECHOBEE RD', color: '#4eeaff' },
-    { opensAt: 0, at: 72, name: 'MEDIEVAL FOREST', color: '#65ffc7', art: 'kingdom', hazard: 'carriage', racer: 'gallop' },
-    { opensAt: 625, at: 700, name: 'CRETACEOUS', color: '#ff9949', art: 'valley', hazard: 'rock', racer: 'pursuit' },
-    { opensAt: 1352, at: 1440, name: 'THE BIG BANG', color: '#efacff', art: 'genesis', hazard: 'star' }
+    { opensAt: 0, at: 320, coast: 248, thrust: 200,
+        name: 'MEDIEVAL FOREST', color: '#65ffc7', art: 'kingdom', hazard: 'carriage', racer: 'gallop',
+        rows: [[132, .5, 3], [266, 2.5, 1], [398, 1.5, 0], [528, .5, 2]] },
+    { opensAt: 873, at: 1320, coast: 372, thrust: 370,
+        name: 'CRETACEOUS', color: '#ff9949', art: 'valley', hazard: 'rock', racer: 'pursuit',
+        rows: [[143, 2.5, 1], [268, .5, 2], [393, 1.5, 3], [517, 2.5, 1], [640, .5, 2]] },
+    { opensAt: 1972, at: 2520, coast: 460, thrust: 425,
+        name: 'THE BIG BANG', color: '#efacff', art: 'genesis', hazard: 'star',
+        rows: [[140, 2.5], [265, .5], [390, 1.5], [515, 2.5], [640, .5]] }
 ];
 export const PORTALS = ERAS.slice(1);
+export const EXIT_PHASE = .72;
+const lastEra = ERAS.at(-1);
+const LAST_STAR = lastEra.at + lastEra.rows.at(-1)[0];
+export const RUN_METERS = LAST_STAR + 120;
+const ACCELERATION_METERS = RUN_METERS - PORTALS.reduce((sum, gate) => sum + gate.coast, 0);
 export const LANE_WIDTH = 85;
 export const DRAG_CAR_WIDTH = 64;
 export const HAZARD_HALF_WIDTH = 55;
@@ -37,23 +48,28 @@ export function createCourse() {
     const routes = { gallop: [], pursuit: [] };
     // A single wide object straddles two adjacent lanes. Give the local
     // racer an open lane at each crossing. The animal is safe to pass.
-    for (const [meters, lane, passingLane] of [
-        [204, .5, 3], [338, 2.5, 1], [470, 1.5, 0], [600, .5, 2],
-        [843, 2.5, 1], [968, .5, 2], [1093, 1.5, 3], [1217, 2.5, 1], [1340, .5, 2],
-        [1580, 2.5], [1705, .5], [1830, 1.5], [1955, 2.5], [LAST_STAR, .5]
-    ]) {
-        const era = ERAS[eraAt(meters)];
-        if (era.racer) routes[era.racer].push({ meters, x: laneOffset(passingLane) });
-        hazards.push({ kind: era.hazard, lane, meters });
+    for (const era of PORTALS) {
+        for (const [offset, lane, passingLane] of era.rows) {
+            const meters = era.at + offset;
+            if (era.racer) routes[era.racer].push({ meters, x: laneOffset(passingLane) });
+            hazards.push({ kind: era.hazard, lane, meters });
+        }
     }
     return { hazards, routes, entryLanes: {} };
 }
 
-// Show just one threat at a time, including the last few meters as it
-// passes the front bumper. Later eras give less time between dodges.
+// Only the nearest object is an immediate threat. A second, much smaller
+// silhouette follows it from the horizon, including through a tunnel exit.
+export const SIGHT_DISTANCE = 260;
 export function visibleHazard(course, era, meters) {
     return course.hazards.find(obj => obj.kind === era.hazard &&
-        obj.meters > meters - 9 && obj.meters <= meters + 166);
+        obj.meters > meters - 9 && obj.meters <= meters + SIGHT_DISTANCE);
+}
+
+export function previewHazard(course, current, meters) {
+    if (!current) return;
+    const next = course.hazards[course.hazards.indexOf(current) + 1];
+    if (next?.kind === current.kind && next.meters <= meters + SIGHT_DISTANCE) return next;
 }
 
 function smooth(t) {
@@ -143,14 +159,17 @@ export function updateRocket(car, dt, shift) {
     car.isBraking = false;
     if (!f.locked) return dragSpeed(car, dt, f);
 
-    // Each portal adds permanent thrust on top of the rising baseline.
-    // Save the final runaway for the stretch after the last dodge.
-    const progress = f.meters / RUN_METERS;
+    // Spread each portal's acceleration over the longer flight. Discount
+    // the extra coasting distance to keep the speed at each dodge unchanged.
+    let distance = f.meters, boost = 0;
+    for (const gate of PORTALS) {
+        const phase = Math.max(0, Math.min(1, (f.meters - gate.opensAt) / (gate.at - gate.opensAt)));
+        distance -= phase * gate.coast;
+        boost += smooth(phase) * gate.thrust;
+    }
+    const progress = distance / ACCELERATION_METERS;
     const surge = Math.max(0, (f.meters - LAST_STAR) / (RUN_METERS - LAST_STAR));
-    const through = gate => smooth((f.meters - gate.opensAt) / (gate.at - gate.opensAt));
-    const target = 2030 + progress * (1310 + 230 * progress)
-        + 200 * through(PORTALS[0]) + 370 * through(PORTALS[1]) + 425 * through(PORTALS[2])
-        + 2000 * surge * surge;
+    const target = 2030 + progress * (1310 + 230 * progress) + boost + 2000 * surge * surge;
     return Math.min(target, Math.max(1800, car.getSpeed()) + dt * (2850 + 12000 * surge));
 }
 
@@ -160,9 +179,11 @@ export function updateTimeRun(game) {
     if (!f.locked || car.hasExploded || car.hasFinished) return;
     const previous = f.meters;
     f.meters = (f.originY - car.y) / PIXELS_PER_METER;
-    // Start across from the driver and commit to that side as the rift opens.
+    // The driver can change lanes inside the tunnel. Choose the racer's
+    // side when the exit opens, then stick with it as the road comes closer.
     for (const era of PORTALS) {
-        if (era.racer && previous <= era.opensAt && f.meters > era.opensAt) {
+        const reveal = era.opensAt + (era.at - era.opensAt) * EXIT_PHASE;
+        if (era.racer && previous <= reveal && f.meters > reveal) {
             const left = car.x + car.width / 2 < game.roadX + game.roadWidth / 2;
             game.timeCourse.entryLanes[era.racer] = left ? 3 : 0;
         }

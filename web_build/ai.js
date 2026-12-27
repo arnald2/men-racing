@@ -1,5 +1,5 @@
 import { clamp } from './utils.js?v=7';
-import { PHYSICS_STEP as STEP, cruiseSpeed, nextSpeed, nextLateralSpeed } from './motion.js?v=26';
+import { PHYSICS_STEP as STEP, cruiseSpeed, nextSpeed, nextLateralSpeed } from './motion.js?v=42';
 
 const DECISION_TICKS = 5;
 const REACTION = STEP * DECISION_TICKS;

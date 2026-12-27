@@ -1,5 +1,6 @@
 import { glow } from './lighting.js?v=10';
-import { drawTerrain, scaleAt, screenX, screenY } from './warp-road.js?v=28';
+import { drawDisaster } from './era-skies.js?v=30';
+import { drawTerrain, scaleAt, screenX, screenY } from './warp-road.js?v=37';
 
 const TAU = Math.PI * 2;
 
@@ -109,13 +110,14 @@ export function drawLandscape(ctx, art, era, progress, meters, time, steer, redu
     // Bring the foreground closer to the street camera's depth. Keep the
     // longer sight line for the hazards, which use true course distance.
     const travel = reduced ? meters : meters * 2;
-    if (bg.naturalWidth) ctx.drawImage(bg, -14 - zoom / 2 - parallax, -8 - zoom * 0.24,
-        1308 + zoom, 736 + zoom * 0.5625);
+    const left = -14 - zoom / 2 - parallax, top = -8 - zoom * .24;
+    if (bg.naturalWidth) ctx.drawImage(bg, left, top, 1308 + zoom, 736 + zoom * 0.5625);
     if (era === 'genesis') {
         heaven(ctx, t, reduced ? 0 : travel);
         return;
     }
     const dino = era === 'valley';
+    drawDisaster(ctx, dino, t, p, left, top, 1308 + zoom);
     if (!dino && !reduced) flyBy(ctx, travel);
     const ground = ctx.createLinearGradient(0, 321, 0, 704);
     ground.addColorStop(0, '#13092100');

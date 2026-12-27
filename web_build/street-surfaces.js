@@ -40,7 +40,7 @@ export function drawBlock(c, side, width, shift, distance, gaps = [], horizon = 
 
 // A mirrored road tile with wheel paths, irregular dark repairs and fine
 // aggregate. Only the sampling position changes while driving.
-export function pavement(art, horizon = HORIZON) {
+export function pavement(art, horizon = HORIZON, sampleWidth = 1672) {
     const sheet = document.createElement('canvas');
     sheet.width = 864;
     sheet.height = 1088;
@@ -49,7 +49,7 @@ export function pavement(art, horizon = HORIZON) {
         c.fillStyle = color;
         c.fillRect(x, y, w, h);
     };
-    c.drawImage(art, 0, 613, 1672, 326, 0, 0, 864, 512);
+    c.drawImage(art, 0, 613, sampleWidth, 326, 0, 0, 864, 512);
     fill('#090f2180', 0, 0, 864, 512);
     for (let i = 0; i < 8; i++) {
         const tire = 53 + 108*i;

@@ -3,9 +3,9 @@ import { glow } from './lighting.js?v=10';
 // Reuse a small copy of the scene for a radial zoom blur. Draw before the
 // car and HUD so the exhaust, the steering position and the signs stay sharp.
 let sample;
-export function drawSurge(ctx, x, y, phase, color, power = 1) {
+export function drawSurge(ctx, x, y, phase, color, power = 1, blur = true) {
     if (phase <= 0 || phase >= 1) return;
-    if (!sample) {
+    if (blur && !sample) {
         const canvas = document.createElement('canvas');
         canvas.width = 480;
         canvas.height = 270;
@@ -13,10 +13,10 @@ export function drawSurge(ctx, x, y, phase, color, power = 1) {
     }
     const peak = Math.min(1, phase / .12) * (1 - phase) ** 2 * power;
     const flash = Math.max(0, 1 - Math.abs(phase - .14) / .21) ** 2 * power;
-    sample.drawImage(ctx.canvas, 0, 0, 480, 270);
+    if (blur) sample.drawImage(ctx.canvas, 0, 0, 480, 270);
     ctx.save();
     ctx.imageSmoothingQuality = 'low';
-    const taps = power > .5 ? 7 : 3;
+    const taps = !blur ? 0 : power > .5 ? 7 : 3;
     for (let i = 1; i <= taps; i++) {
         const zoom = .48 * peak * i / taps;
         ctx.globalAlpha = peak * .36;

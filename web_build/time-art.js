@@ -1,12 +1,16 @@
 // Level 2: layered scenery and effects. Prefetch the cover, then load the course on selection.
 import { glow } from './lighting.js?v=10';
-import { drawSurge } from './surge.js?v=26';
+import { drawSurge } from './surge.js?v=42';
 import { clamp, CAR_TYPES } from './utils.js?v=7';
-import { PIXELS_PER_METER, ERAS, PORTALS, RUN_METERS, DRAG_CAR_WIDTH, NOS_READY, eraAt, yearsAgo } from './time-course.js?v=28';
-import { makeTerrain, drawCourse, ROAD_SCALE, screenX, drawSlipstream } from './warp-road.js?v=28';
+import { PIXELS_PER_METER, ERAS, PORTALS, EXIT_PHASE, RUN_METERS, DRAG_CAR_WIDTH, NOS_READY, eraAt, yearsAgo } from './time-course.js?v=30';
+import { makeTerrain, drawCourse, ROAD_SCALE, screenX, drawSlipstream } from './warp-road.js?v=37';
 import { scaleAt } from './street-camera.js?v=25';
-import { loadShops, drawBlock, pavement, drawPavement } from './street-surfaces.js?v=25';
-import { drawLandscape } from './era-motion.js?v=28';
+import { pavement, drawPavement } from './street-surfaces.js?v=44';
+import { drawCanalBackdrop, GATEWAY, LAMP_SPACING } from './okeechobee.js';
+import { drawLandscape } from './era-motion.js?v=37';
+import { drawTunnel, warmTunnel } from './wormhole.js?v=42';
+import { portalRadius, TUNNEL_PACE } from './tunnel-motion.js';
+import { prepareWreckage } from './wreckage.js?v=30';
 
 const TAU = Math.PI * 2;
 const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -64,20 +68,22 @@ function noise(n) {
 }
 
 export function loadTimeArt() {
-    loadShops();
-    for (const art of ['okeechobee', 'obstacles', 'terrain', 'kingdom', 'gallop', 'valley', 'pursuit', 'genesis']) {
+    for (const art of ['okeechobee-night', 'hialeah-gateway', 'obstacles', 'terrain', 'kingdom', 'gallop', 'valley', 'pursuit', 'genesis']) {
         if (artwork[art]) continue;
         const img = new Image();
         img.decoding = 'async';
-        if (art === 'okeechobee') img.onload = () => {
-            artwork.pavement = pavement(img, STREET_HORIZON);
+        if (art === 'okeechobee-night') img.onload = () => {
+            // Only the left part of the foreground is dry land.
+            artwork.pavement = pavement(img, STREET_HORIZON, 1030);
         };
+        if (art === 'obstacles') img.onload = () => prepareWreckage(img);
         img.src = new URL('./time/' + art + '.webp', import.meta.url);
         artwork[art] = img;
         // Decode the large sheets during the briefing. A missing backdrop
         // leaves the projected road, obstacles and controls playable.
         img.decode().catch(() => console.warn('Failed to decode Level 2 artwork', art));
     }
+    return artwork;
 }
 
 // Warm one small texture per frame during the story and countdown.
@@ -85,7 +91,7 @@ function prepareArt() {
     if (prepared) return;
     if (!vortex) vortex = makeVortex();
     else if (!fireball) fireball = makeFireball();
-    else {
+    else if (warmTunnel()) {
         for (const era of PORTALS) {
             if (era.art !== 'genesis' && !terrain[era.art] && artwork.terrain.complete &&
                 artwork.terrain.naturalWidth) {
@@ -98,12 +104,13 @@ function prepareArt() {
 }
 
 export function prologueHit(x, y) {
+    if (x >= 958 && x <= 1225 && y >= 34 && y <= 88) return 'timeView';
     if (x >= 55 && x <= 409 && y >= 560 && y <= 622) return 'race';
     if (x >= 55 && x <= 254 && y >= 635 && y <= 680) return 'menu';
     return null;
 }
 
-export function drawPrologue(ctx, t) {
+export function drawPrologue(ctx, t, use3D, notice) {
     prepareArt();
     ctx.save();
     box(ctx, '#130526', 0, 0, 1280, 720);
@@ -145,7 +152,7 @@ export function drawPrologue(ctx, t) {
     line(ctx, '#cfa7ff66', 1, 62, 401, 393, 401);
     label(ctx, 'SHIFT    TRY THE NOS', '900 16px Arial', '#f3ebff', 62, 436);
     label(ctx, '←  →    Steer. The gas is automatic.', 'bold 18px Arial', '#fff', 62, 475);
-    label(ctx, 'Get ahead of the other Meng.', 'bold 17px Arial', '#64f4ff', 62, 506);
+    label(ctx, 'Dodge the hazards in red brackets.', 'bold 17px Arial', '#64f4ff', 62, 506);
     ctx.beginPath();
     ctx.moveTo(66, 560); ctx.lineTo(409, 560); ctx.lineTo(398, 622); ctx.lineTo(55, 622);
     ctx.fillStyle = '#da165e';
@@ -154,6 +161,16 @@ export function drawPrologue(ctx, t) {
     box(ctx, '#5d0c36', 294, 576, 81, 32, 5);
     label(ctx, 'ENTER', 'bold 16px Arial', '#fff', 308, 598);
     label(ctx, 'ESC    BACK TO GARAGE', 'bold 15px Arial', '#cec1e4', 63, 663);
+    box(ctx, '#07091bef', 958, 34, 267, 54, 5);
+    box(ctx, '#d091ff', 958, 34, 4, 54);
+    label(ctx, 'VIEW', '900 14px Arial', '#ddacff', 979, 66);
+    label(ctx, use3D ? '3D CHASE' : 'CLASSIC', 'italic 24px Impact, sans-serif', '#fff', 1037, 69, 111);
+    box(ctx, '#402062', 1170, 46, 32, 30, 4);
+    label(ctx, 'V', '900 16px Arial', '#fff', 1180, 67);
+    if (notice) {
+        box(ctx, '#07091bef', 1050, 91, 175, 27, 3);
+        label(ctx, notice, '900 13px Arial', '#efcfff', 1066, 109);
+    }
     ctx.restore();
 }
 
@@ -178,46 +195,54 @@ function roadStripe(ctx, offset, width, near, far, color) {
     ctx.fill();
 }
 
-function drawStart(ctx, street, distance) {
-    if (street.naturalWidth) {
-        const width = 1360 + (reduce?.matches ? 0 : Math.min(340, distance * .11));
-        const height = width * 9/16;
-        const left = 640 - width*.475;
-        const skyline = street.naturalHeight * .458;
-        // Keep the skyline level and bring the canal up to the outer lane.
-        ctx.drawImage(street, 0, 0, street.naturalWidth, skyline,
-            left, STREET_HORIZON - height*.458, width, height*.458);
-        ctx.drawImage(street, 0, skyline, street.naturalWidth, street.naturalHeight - skyline,
-            left, STREET_HORIZON, width, height*.542 * 5.1 / ROAD_SCALE);
-    } else {
-        box(ctx, '#15152c', 0, 0, 1280, 720);
-        box(ctx, '#312436', 0, STREET_HORIZON, 1280, 720 - STREET_HORIZON);
+function drawStart(ctx, distance) {
+    roadStripe(ctx, -610, 462, 1.5, 0, '#1e2b15');
+    roadStripe(ctx, -419, 41, 1.5, 0, '#454b19');
+    roadStripe(ctx, -389, 19, 1.5, 0, '#192014');
+    roadStripe(ctx, -378, 4, 1.5, 0, '#8a7966');
+    roadStripe(ctx, -370, 2, 1.5, 0, '#d1baa0');
+    const gateway = artwork['hialeah-gateway'];
+    const ahead = GATEWAY.ahead * PIXELS_PER_METER - distance;
+    if (gateway.naturalWidth && ahead > 0) {
+        const s = scaleAt(ahead);
+        const ppm = PIXELS_PER_METER * ROAD_SCALE * s;
+        glow(ctx, 640 + GATEWAY.x * ppm, groundY(s), 17*ppm, 3*ppm, '#ffae48', .46);
+        ctx.drawImage(gateway, 640 + (GATEWAY.x - GATEWAY.width / 2) * ppm,
+            groundY(s) - GATEWAY.height * ppm, GATEWAY.width * ppm, GATEWAY.height * ppm);
     }
-    drawPavement(ctx, artwork.pavement, distance, ROAD_SCALE, 0, .66);
-    roadStripe(ctx, 194, 36, 1.5, 0, '#554559cf');
-    roadStripe(ctx, 178, 3, 1.5, 0, '#ffdbb5cc');
-    drawBlock(ctx, 1, ROAD_SCALE, 0, distance, [], STREET_HORIZON);
-    for (const side of [-1, 1]) {
-        roadStripe(ctx, side*2.6, 1.9, 1.5, 0, '#ffc86899');
-        roadStripe(ctx, side*170, 2.6, 1.5, 0, '#ffeedf99');
-        for (let z=1728 - distance%96; z > -132; z-=96) {
-            const s = scaleAt(z);
-            roadStripe(ctx, side*85, 2.6, s, scaleAt(z+38), '#ffefe0d9');
-            const x = screenX(side*174,s), y = groundY(s);
-            box(ctx, '#fff4c2', x-3*s, y, 6*s, 2.7*s);
-            if (s>0.25) glow(ctx,x,y,9*s,17*s,'#ff9933',0.66);
-            if (side > 0) roadStripe(ctx, 194, 34, s, scaleAt(z+1.8), '#150b2e97');
+
+    drawPavement(ctx, artwork.pavement, distance, ROAD_SCALE, 0, .82);
+    // Median curb, hedge and opposing lane on the left. The raised faces
+    // converge on the same point as their contact edges on the pavement.
+    roadStripe(ctx, -178, 6, 1.5, 0, '#927860');
+    roadStripe(ctx, -195, 28, 1.5, 0, '#192918');
+    roadStripe(ctx, -225, 32, 1.5, 0, '#526129');
+    roadStripe(ctx, -210, 4, 1.5, 0, '#88923f');
+    roadStripe(ctx, 221, 21, 1.5, 0, '#384621');
+    roadStripe(ctx, 193, 36, 1.5, 0, '#997968');
+    roadStripe(ctx, 211, 6, 1.5, 0, '#d7b793');
+    roadStripe(ctx, 179, 8, 1.5, 0, '#66524b');
+    roadStripe(ctx, -168, 3, 1.5, 0, '#ffc759');
+    roadStripe(ctx, 168, 3, 1.5, 0, '#fff0d8');
+    for (let z = 2880 - distance % 160; z > -132; z -= 160) {
+        const s = scaleAt(z);
+        for (const lane of [-295, -85, 0, 85]) {
+            roadStripe(ctx, lane, 2.8, s, scaleAt(z + 64), '#ffefe0ce');
         }
+        const x = screenX(176, s), y = groundY(s);
+        line(ctx, '#463832', 1.4*s, x,y, x+9*s,y-45*s);
+        box(ctx, '#fff4c2', x+4*s, y-37*s, 5*s, 6*s);
     }
-    // Canal reflectors and passing lamps share the markings' ground speed.
-    for (let z = 1344 - distance % 192; z > -120; z -= 192) {
-        const s = scaleAt(z), x = screenX(-179, s), y = groundY(s);
-        box(ctx, '#261c2c', x-6*s, y-96*s, 12*s, 61*s);
-        box(ctx, '#fff4d8', x-4*s, y-92*s, 8*s, 13*s);
-        glow(ctx, x, y-85*s, 21*s, 22*s, '#ff8a1b', .9);
-        const right = screenX(184, s);
-        glow(ctx, right, y, 59*s, 34*s, '#ffc077', .52);
-        box(ctx, '#fff3bb', right-5*s, y-3*s, 10*s, 3*s);
+    const interval = LAMP_SPACING * PIXELS_PER_METER;
+    for (let z = interval*6 - 160 - distance % interval; z > -132; z -= interval) {
+        const s = scaleAt(z), x = screenX(185,s), y = groundY(s);
+        const bulb = screenX(125,s), top = y - 525*s;
+        line(ctx, '#46404a', 7*s, x,y-50*s, x,top+46*s, bulb+44*s,top, bulb,top);
+        line(ctx, '#ffd6a0', 1.8*s, x-3*s,y-50*s, x-3*s,top+46*s, bulb+44*s,top, bulb,top);
+        line(ctx, '#b98b75', 2*s, x,top+93*s, bulb+44*s,top);
+        box(ctx, '#fff3bb', bulb-17*s, top, 36*s, 6*s);
+        glow(ctx, bulb, top, 107*s, 86*s, '#ff9e3f', .87);
+        glow(ctx, bulb, y, 105*s, 63*s, '#ff9e3f', .35);
     }
     const start = 96 - distance;
     if (start > -126) {
@@ -268,33 +293,32 @@ function clockText(m) {
     return (age / 1e9).toFixed(3) + ' BILLION YRS AGO';
 }
 
-// The ring starts at the rocket and follows the driver, even mid-swerve.
-// Its inside is a live view of the next era, sharing the same camera.
+// Enter through the nozzle, then leave through the distant end of the tube.
 function wormhole(ctx, x, y, entry, t, reveal) {
     if (reduce?.matches) {
-        if (entry > 0.5) reveal();
+        if (entry > 0.5) reveal?.();
         ctx.save();
         ctx.globalAlpha = Math.sin(entry * Math.PI) * 0.5;
         box(ctx, '#431583', 0, 0, 1280, 720);
         ctx.restore();
         return;
     }
-    const radius = 12 + 1150 * entry ** 1.5;
+    const radius = portalRadius(entry);
     ctx.save();
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, TAU);
     ctx.clip();
-    reveal();
+    reveal?.();
     ctx.restore();
 
     ctx.save();
     ctx.translate(x, y);
-    ctx.rotate(t * 2.6);
+    ctx.rotate(t * 2.6 * TUNNEL_PACE);
     const size = radius * 320 / 240;
     ctx.drawImage(vortex, -size, -size, 2*size, 2*size);
     ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = 0.42 * Math.min(1, (1 - entry) * 4);
-    ctx.rotate(-t * 6);
+    ctx.rotate(-t * 6 * TUNNEL_PACE);
     ctx.scale(0.88, -0.88);
     ctx.drawImage(vortex, -size, -size, 2*size, 2*size);
     ctx.restore();
@@ -365,7 +389,7 @@ function ignitionBlast(ctx, x, y, entry) {
 const NOZZLE_Y = -32;
 
 function roofRocket(ctx, car, t) {
-    const { locked, puffAt, elapsed, misfireAt } = car.flight;
+    const { locked, puffAt, elapsed } = car.flight;
     const age = elapsed - puffAt;
     const kick = !locked && !reduce?.matches ? Math.max(0, 1 - age / .22) : 0;
     ctx.save();
@@ -375,12 +399,20 @@ function roofRocket(ctx, car, t) {
         ctx.drawImage(artwork.booster, -47, -94, 94, 87);
     }
     ctx.translate(0, artwork.booster.naturalWidth ? NOZZLE_Y : -15);
+    drawPlume(ctx,car,t);
+    ctx.restore();
+}
+
+function drawPlume(ctx, car, t) {
+    const { elapsed, puffAt, misfireAt } = car.flight;
+    const age = elapsed - puffAt;
+    ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     if (car.isBoosting) {
         // Steering bends the wake while the nozzle stays bolted to the car.
         const tail = car.velocity.x * -0.19;
         const thrust = clamp((car.getSpeed() - 1800) / 2050, 0, 1.32);
-        const blast = reduce?.matches ? 0 : Math.max(0, 1 - car.flight.meters / PORTALS[0].at) ** 2;
+        const blast = reduce?.matches ? 0 : Math.max(0, 1 - car.flight.meters / 72) ** 2;
         const size = 193 + 86 * thrust + 112 * blast;
         glow(ctx,0,0,66,53,'#31afff',0.85);
         if (blast) glow(ctx,0,0,140,90,'#ffaf4a',blast * .75);
@@ -436,7 +468,7 @@ function roofRocket(ctx, car, t) {
 }
 
 // The opponent has the same rear camera and a stock roof in place of the
-// alien booster. Its paint comes from the rival chosen for the starting grid.
+// alien booster. Its paint matches the rival on the starting grid.
 function stockRoof(ctx, color) {
     const roof = ctx.createLinearGradient(0,-32,0,-6);
     roof.addColorStop(0, '#e3efff');
@@ -541,7 +573,7 @@ function drawClock(ctx, car, era) {
 }
 
 function drawReaction(ctx, m) {
-    if (m < 1580 || m > 2150) return;
+    if (m < PORTALS[2].at + 140 || m > RUN_METERS - 50) return;
     ctx.save();
     ctx.textAlign = 'center';
     ctx.fillStyle = '#fff8e8';
@@ -555,7 +587,7 @@ function drawReaction(ctx, m) {
 }
 
 function drawLoss(ctx, flight) {
-    const wreck = { rock: 'BOULDER', carriage: 'CARRIAGE', star: 'NEWBORN STAR' }[flight.hit];
+    const wreck = { rock: 'METEORITE', carriage: 'SCORCHED CARRIAGE', star: 'NEWBORN STAR' }[flight.hit];
     box(ctx, '#040420bb', 0, 0, 1280, 720);
     box(ctx, '#060a1deb', 335, 213, 610, 290, 12);
     box(ctx, '#ff2668', 335, 213, 610, 5);
@@ -590,12 +622,15 @@ export class TimeRun {
 
     playerX() {
         const car = this.game.car1;
+        if (this.game.useTime3D && this.game.time3D) return this.game.time3D.playerX(car);
         return screenX(car.x + car.width / 2 - 640, 1);
     }
 
-    draw(ctx) {
+    draw(background) {
         prepareArt();
         const g = this.game, car = g.car1;
+        const view = g.useTime3D && g.time3D;
+        const ctx = view ? view.beginFrame() : background;
         const { meters: m, locked } = car.flight;
         const t = reduce?.matches ? 0 : car.visualTime;
         const index = eraAt(m);
@@ -603,25 +638,34 @@ export class TimeRun {
         const carX = car.x + car.width / 2;
         const x = this.playerX();
         const y = CAR_Y;
+        const nozzle = view ? view.pose(car,t) : {x, y:y+NOZZLE_Y*CAR_SCALE};
         const scene = stage => {
             const current = ERAS[stage];
-            const end = ERAS[stage + 1]?.at || RUN_METERS;
+            const end = ERAS[stage + 1]?.opensAt ?? RUN_METERS;
             const progress = clamp((m - current.at) / (end - current.at), 0, 1);
-            drawLandscape(ctx, artwork, current.art, progress, m, t, carX - 640,
-                reduce?.matches, terrain[current.art]);
-            drawCourse(ctx, m, g.timeCourse, current, artwork, t);
+            drawLandscape(background, artwork, current.art, progress, m, t, carX - 640,
+                reduce?.matches, view ? null : terrain[current.art]);
+            if (view) view.drawEra(stage,m,t);
+            else drawCourse(ctx, m, g.timeCourse, current, artwork, t);
         };
         ctx.save();
         const rival = g.car2;
         let rivalX, rivalY, rivalScale;
-        if (index === 0) {
+        const next = ERAS[index + 1];
+        const transit = locked && next && m >= next.opensAt;
+        const phase = transit ? (m - next.opensAt) / (next.at - next.opensAt) : 0;
+        const entry = phase / .22;
+        // Skip drawing the street and landscapes while inside the tunnel.
+        if (index === 0 && entry < 1) {
             const distance = g.startY - car.y;
-            drawStart(ctx, artwork.okeechobee, distance);
+            drawCanalBackdrop(background, artwork['okeechobee-night'], view ? view.streetHorizon : STREET_HORIZON);
+            if (view) view.drawStart(distance / PIXELS_PER_METER);
+            else drawStart(ctx, distance);
             if (!locked && !reduce?.matches && car.getSpeed() > 250) {
                 drawSlipstream(ctx, distance / PIXELS_PER_METER, '#ffd79e', car.getSpeed(), STREET_HORIZON);
             }
             const gap = rival ? car.y - rival.y : -200;
-            if (gap > -126) {
+            if (!view && gap > -126) {
                 rivalScale = scaleAt(gap);
                 rivalX = screenX(rival.x + rival.width / 2 - 640, rivalScale);
                 rivalY = groundY(rivalScale) - 36 * CAR_SCALE * rivalScale;
@@ -634,25 +678,43 @@ export class TimeRun {
                     ctx.restore();
                 }
             }
-        } else {
+        } else if (entry < 1) {
             scene(index);
         }
 
         if (locked && !car.hasExploded) {
-            const next = ERAS[index + 1];
-            if (next && m >= next.opensAt) {
-                const entry = (m - next.opensAt) / (next.at - next.opensAt);
-                const nozzleY = y + NOZZLE_Y * CAR_SCALE;
-                wormhole(ctx, x, nozzleY, entry, t, () => scene(index + 1));
-                if (!reduce?.matches) {
-                    drawSurge(ctx, x, nozzleY, entry, next.color, index === 0 ? 1.22 : .8);
-                    if (index === 0) ignitionBlast(ctx, x, nozzleY, entry);
+            if (transit) {
+                const exit = (phase - EXIT_PHASE) / (1 - EXIT_PHASE);
+                const tunnel = () => drawTunnel(ctx, phase, index, carX - 640, reduce?.matches);
+                if (view) {
+                    if (exit > 0) scene(index + 1);
+                    const hole = entry < 1 ? nozzle : {x:640,y:222};
+                    const reveal = entry < 1 ? entry : exit;
+                    view.drawTunnel(phase,index,carX-640,reduce?.matches,hole,reveal,entry<1);
                 }
+                if (entry < 1) {
+                    wormhole(ctx, nozzle.x, nozzle.y, entry, t, view ? null : tunnel);
+                    if (!reduce?.matches) {
+                        drawSurge(ctx, nozzle.x, nozzle.y, entry, next.color, index === 0 ? 1.22 : .8, !view);
+                        if (index === 0) ignitionBlast(ctx, nozzle.x, nozzle.y, entry);
+                    }
+                } else {
+                    if (!view) tunnel();
+                    if (exit > 0) wormhole(ctx, 640, 222, exit, t, view ? null : () => scene(index + 1));
+                }
+            } else if (!reduce?.matches) {
+                drawSlipstream(ctx, m, era.color, car.getSpeed());
             }
-            if (!reduce?.matches) drawSlipstream(ctx, m, era.color, car.getSpeed());
         }
         box(ctx, g.vignette, 0, 0, 1280, 720);
-        if (this.chassis && !car.hasExploded) {
+        if (view && !car.hasExploded) {
+            view.drawCar(ctx);
+            ctx.save();
+            ctx.translate(nozzle.x,nozzle.y);
+            ctx.scale(1.32,1.32);
+            drawPlume(ctx,car,t);
+            ctx.restore();
+        } else if (this.chassis && !car.hasExploded) {
             chaseCar(ctx, this.chassis, car, x, y, t, era.art === 'genesis', CAR_SCALE);
         } else {
             ctx.save();
@@ -662,7 +724,10 @@ export class TimeRun {
         }
 
         if (!g.raceFinished) {
-            if (!locked && rivalScale) {
+            if (!locked && view) {
+                if (view.rivalTag) driverTag(ctx,view.rivalTag.x,view.rivalTag.y-18,g.aiDriver.firstName,'#ff809e');
+                driverTag(ctx,nozzle.x,nozzle.y-70,'YOU','#6bfaff');
+            } else if (!locked && rivalScale) {
                 driverTag(ctx, rivalX, rivalY - 54 * CAR_SCALE * rivalScale, g.aiDriver.firstName, '#ff809e');
                 driverTag(ctx, x, y - 94 * CAR_SCALE - 20, 'YOU', '#6bfaff');
             }

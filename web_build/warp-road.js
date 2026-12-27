@@ -1,7 +1,8 @@
 // All three eras share a vanishing point and front bumper (z = 0).
 import { glow } from './lighting.js?v=10';
+import { drawWreckage } from './wreckage.js?v=30';
 import { clamp } from './utils.js?v=7';
-import { HAZARD_HALF_WIDTH, laneOffset, racerAt, visibleHazard } from './time-course.js?v=28';
+import { HAZARD_HALF_WIDTH, laneOffset, racerAt, visibleHazard, previewHazard, SIGHT_DISTANCE } from './time-course.js?v=30';
 
 const HORIZON = 176;
 export const scaleAt = z => 40 / (40 + z);
@@ -230,7 +231,7 @@ function makeDisk() {
 
 function newbornStar(ctx, x, y, s, z, t, lane) {
     disk ??= makeDisk();
-    const birth = clamp((147-z)/87, 0, 1);
+    const birth = clamp((SIGHT_DISTANCE-z)/200, 0, 1);
     const phase = t*2.3 + lane*1.8;
     ctx.save();
     ctx.translate(x,y);
@@ -258,9 +259,18 @@ function newbornStar(ctx, x, y, s, z, t, lane) {
 
 const OBSTACLE_RADIUS = HAZARD_HALF_WIDTH * ROAD_SCALE;
 
+// Compress the last stretch toward the vanishing point. Keep enough lateral
+// separation to read the lane and match the collision width at the bumper.
+function obstacleView(obj, z) {
+    const s = scaleAt(z + Math.max(0,z-72) ** 2 / 125);
+    const ground = scaleAt(z);
+    const rise = obj.kind === 'rock' ? 17 : obj.kind === 'carriage' ? 5 : 0;
+    const y = screenY(ground) + (rise + 107*ground) * Math.max(0, 1 - ground);
+    return { x: screenX(laneOffset(obj.lane), ground), y, s };
+}
+
 function drawObstacle(ctx, obj, z, img, t) {
-    const s = scaleAt(z);
-    const x = screenX(laneOffset(obj.lane), s), y = screenY(s);
+    const { x, y, s } = obstacleView(obj, z);
     const star = obj.kind === 'star';
     if (star) {
         newbornStar(ctx, x, y-OBSTACLE_RADIUS*s, s * OBSTACLE_RADIUS / 63, z, t, obj.lane);
@@ -269,13 +279,11 @@ function drawObstacle(ctx, obj, z, img, t) {
         ctx.beginPath();
         ctx.ellipse(x,y-7*s,OBSTACLE_RADIUS*s,23*s,0,0,Math.PI*2);
         ctx.fill();
-        glow(ctx,x,y-19*s,OBSTACLE_RADIUS*1.4*s,58*s,'#ff1637',0.6);
+        glow(ctx,x,y-19*s,OBSTACLE_RADIUS*1.4*s,58*s,'#ff1637',0.8);
         if (img.naturalWidth) {
-            const w = img.naturalWidth/2, h = img.naturalHeight/2;
             const variant = (Math.floor(obj.lane) + obj.meters) % 2;
             const size = OBSTACLE_RADIUS * (obj.kind === 'carriage' ? 2.2 : 2.05) * s;
-            ctx.drawImage(img,w*variant,obj.kind === 'carriage' ? 0 : h,w,h,
-                x-size/2,y-size,size,size);
+            drawWreckage(ctx, img, obj.kind === 'rock', variant, x, y, size, t);
         } else {
             // A slow image request must never leave an invisible obstacle.
             ctx.fillStyle = '#ff5342';
@@ -287,12 +295,13 @@ function drawObstacle(ctx, obj, z, img, t) {
 
 // Keep danger markers visible even when a racer passes between the camera
 // and the next obstacle, or when the central star is still forming.
-function markDanger(ctx, obj, z) {
-    const s = scaleAt(z);
-    const x = screenX(laneOffset(obj.lane), s), y = screenY(s);
-    const r = OBSTACLE_RADIUS * s;
-    ctx.lineWidth = Math.max(1.8,5*s);
-    ctx.strokeStyle = '#ff4948';
+function markDanger(ctx, obj, z, distant = false) {
+    const { x, y, s } = obstacleView(obj, z);
+    dangerBrackets(ctx, x, y, OBSTACLE_RADIUS * s, distant);
+}
+
+export function dangerBrackets(ctx, x, y, r, distant) {
+    const width = distant ? 1.6 : Math.max(2.6,5*r/OBSTACLE_RADIUS);
     ctx.beginPath();
     for (const side of [-1,1]) {
         for (const end of [-1,1]) {
@@ -302,14 +311,42 @@ function markDanger(ctx, obj, z) {
             ctx.lineTo(x+side*r, top-end*.27*r);
         }
     }
+    ctx.lineWidth = width + 2;
+    ctx.strokeStyle = '#14051cdd';
     ctx.stroke();
+    ctx.lineWidth = width;
+    ctx.strokeStyle = distant ? '#ffdf85' : '#ff4845';
+    ctx.stroke();
+    if (distant) {
+        // Keep the lane cue above the silhouette if a center-lane obstacle
+        // briefly blocks the view of the next object.
+        const tip = y - r*2 - 7;
+        ctx.beginPath();
+        ctx.moveTo(x-8,tip-8);
+        ctx.lineTo(x+8,tip-8);
+        ctx.lineTo(x,tip);
+        ctx.closePath();
+        ctx.strokeStyle='#2d1124';
+        ctx.stroke();
+        ctx.fillStyle='#ffdf85';
+        ctx.fill();
+    }
 }
 
 export function drawCourse(ctx, meters, course, era, art, t) {
     ctx.save();
     ctx.imageSmoothingQuality = 'medium';
     const racer = racerAt(course, era, meters);
+    if (racer && meters < era.at) racer.lead += era.at - meters;
     const obj = visibleHazard(course, era, meters);
+    const preview = previewHazard(course, obj, meters);
+    if (preview) {
+        const depth = preview.meters - meters;
+        ctx.globalAlpha = clamp((SIGHT_DISTANCE - depth) / 18, 0, 1);
+        drawObstacle(ctx, preview, depth, art.obstacles, t);
+        markDanger(ctx, preview, depth, true);
+        ctx.globalAlpha = 1;
+    }
     const z = obj ? obj.meters - meters : Infinity;
     if (racer && racer.lead > z) drawRacer(ctx, racer, art[racer.name], t);
     if (obj) {

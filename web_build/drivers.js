@@ -1,5 +1,57 @@
 // --- drivers.js ---
-// Expressive cartoon character renderer for Meng Racing's douchey street-racer cast!
+// Expressive driver renderer with PS2 3D CGI crash sprite sheets and vector fallbacks.
+
+const CRASH_FILES = {
+    chad: './cutscenes/crash_chad.webp',
+    ricky: './cutscenes/crash_ricky.webp'
+};
+
+const crashCache = {};
+
+function getCrashImage(driverId) {
+    const id = driverId && CRASH_FILES[driverId] ? driverId : 'chad';
+    if (crashCache[id]) return crashCache[id];
+    if (typeof Image === 'undefined') return null;
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = new URL(CRASH_FILES[id], import.meta.url);
+    crashCache[id] = img;
+    img.decode?.().catch(() => {});
+    return img;
+}
+
+export function loadCrashArt() {
+    getCrashImage('chad');
+    getCrashImage('ricky');
+}
+
+function drawGlintStar(ctx, sx, sy, radius, rot, alpha = 1) {
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(rot);
+    ctx.globalAlpha = alpha;
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, radius * 1.4);
+    g.addColorStop(0, '#fffbeb');
+    g.addColorStop(0.35, 'rgba(253, 224, 71, 0.85)');
+    g.addColorStop(1, 'rgba(253, 224, 71, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 1.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+        const r = i % 2 === 0 ? radius * 1.15 : radius * 0.28;
+        const a = (i / 8) * Math.PI * 2;
+        if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+}
 
 function drawStar(ctx, sx, sy, outerR, innerR, rot) {
     ctx.save();
@@ -375,7 +427,7 @@ function drawShades(ctx, driver, rx, ry, time = 0) {
     ctx.restore();
 }
 
-function drawDoucheyTorso(ctx, driver, torsoW, torsoH, isPortrait = false) {
+function drawDoucheyTorso(ctx, driver, torsoW, torsoH) {
     const hw = torsoW / 2;
     ctx.save();
 
@@ -554,67 +606,16 @@ function drawDoucheyTorso(ctx, driver, torsoW, torsoH, isPortrait = false) {
         ctx.stroke();
     }
 
-    if (!isPortrait) {
-        // Belt at waist for full-body splat
-        ctx.fillStyle = "#1e272e";
-        ctx.fillRect(-hw + 4, torsoH - 20, torsoW - 8, 12);
-        ctx.fillStyle = "#f1c40f";
-        ctx.fillRect(-11, torsoH - 22, 22, 16);
-    }
+    // Belt at waist for full-body splat
+    ctx.fillStyle = "#1e272e";
+    ctx.fillRect(-hw + 4, torsoH - 20, torsoW - 8, 12);
+    ctx.fillStyle = "#f1c40f";
+    ctx.fillRect(-11, torsoH - 22, 22, 16);
 
     ctx.restore();
 }
 
-export function drawDriverPortrait(ctx, driver, cx, cy, scale = 1, time = 0, isSelected = false) {
-    ctx.save();
-    ctx.translate(cx, cy);
-    const bob = isSelected ? Math.sin(time * 5.2) * 3.5 : 0;
-    ctx.translate(0, bob);
-    ctx.scale(scale, scale);
-
-    // Circular arcade character portrait backdrop
-    const ringR = 78;
-    ctx.fillStyle = isSelected ? "#1e293b" : "#14171c";
-    ctx.beginPath();
-    ctx.arc(0, 0, ringR, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Clip bust cleanly inside portrait circle (with hair/hat allowed to poke out top slightly!)
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(0, 0, ringR - 2, 0, Math.PI * 2);
-    ctx.clip();
-
-    // Subtle colored radial studio glow behind selected Meng
-    if (isSelected) {
-        ctx.fillStyle = driver.suitColor;
-        ctx.globalAlpha = 0.24;
-        ctx.beginPath();
-        ctx.arc(0, 10, ringR * 0.9, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.globalAlpha = 1.0;
-    }
-
-    // Shoulders & douchey outfit bust
-    ctx.save();
-    ctx.translate(0, 34);
-    drawDoucheyTorso(ctx, driver, 122, 68, true);
-    ctx.restore();
-
-    ctx.restore(); // End circle clip so spiky hair / cap brim pops dramatically above frame!
-
-    // Outer circular neon portrait ring
-    ctx.strokeStyle = isSelected ? driver.suitColor : "#334155";
-    ctx.lineWidth = isSelected ? 5 : 2.5;
-    ctx.beginPath();
-    ctx.arc(0, 0, ringR, 0, Math.PI * 2);
-    ctx.stroke();
-
-    drawSmugHead(ctx, driver, time, isSelected);
-    ctx.restore();
-}
-
-function drawSmugHead(ctx, driver, time, isSelected) {
+function drawSmugHead(ctx, driver, time) {
     ctx.fillStyle = driver.skin;
     ctx.fillRect(-14, 24, 28, 18);
 
@@ -671,7 +672,7 @@ function drawSmugHead(ctx, driver, time, isSelected) {
     ctx.stroke();
 
     // Douchey signature sunglasses with animated glare!
-    drawShades(ctx, driver, rx, ry, isSelected ? time : 0.4);
+    drawShades(ctx, driver, rx, ry, time);
 
     // Nose
     ctx.strokeStyle = "#8a4b2a";
@@ -700,23 +701,307 @@ function drawSmugHead(ctx, driver, time, isSelected) {
         ctx.fillRect(rx * 0.12, ry * 0.40, 8, 9);
         ctx.strokeRect(rx * 0.12, ry * 0.40, 8, 9);
 
-        if (isSelected) {
-            // Animated sparkle glint on the gold tooth!
-            const sparkle = 0.5 + 0.5 * Math.sin(time * 8);
-            ctx.strokeStyle = `rgba(255, 255, 220, ${sparkle.toFixed(2)})`;
-            ctx.lineWidth = 2;
-            const gx = rx * 0.16;
-            const gy = ry * 0.44;
-            ctx.beginPath();
-            ctx.moveTo(gx - 8, gy);
-            ctx.lineTo(gx + 8, gy);
-            ctx.moveTo(gx, gy - 8);
-            ctx.lineTo(gx, gy + 8);
-            ctx.stroke();
-        }
+        // Animated sparkle glint on the gold tooth!
+        const sparkle = 0.5 + 0.5 * Math.sin(time * 8);
+        ctx.strokeStyle = `rgba(255, 255, 220, ${sparkle.toFixed(2)})`;
+        ctx.lineWidth = 2;
+        const gx = rx * 0.16;
+        const gy = ry * 0.44;
+        ctx.beginPath();
+        ctx.moveTo(gx - 8, gy);
+        ctx.lineTo(gx + 8, gy);
+        ctx.moveTo(gx, gy - 8);
+        ctx.lineTo(gx, gy + 8);
+        ctx.stroke();
     }
 
     ctx.restore(); // End head group
+}
+
+// Expressive head with cutscene reactions (shocked dropped-shades, big laugh, or zapped hair!).
+function drawActingHead(ctx, driver, time, expression = 'smug') {
+    if (expression === 'smug') {
+        drawSmugHead(ctx, driver, time);
+        return;
+    }
+
+    ctx.fillStyle = driver.skin;
+    ctx.fillRect(-14, 24, 28, 18);
+
+    ctx.save();
+    ctx.translate(0, -8);
+    const rx = 38;
+    const ry = 42;
+
+    // Hair puffs out wildly if zapped by the alien rocket!
+    drawHairBack(ctx, driver, rx, ry, expression === 'zapped');
+
+    // Ears
+    ctx.fillStyle = driver.skin;
+    ctx.strokeStyle = "#111";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(-rx * 0.96, 2, 8, 13, -0.1, 0, Math.PI * 2);
+    ctx.ellipse(rx * 0.96, 2, 8, 13, 0.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Face
+    ctx.fillStyle = driver.skin;
+    ctx.strokeStyle = "#111";
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(-rx, -ry * 0.25);
+    ctx.quadraticCurveTo(-rx, -ry, 0, -ry);
+    ctx.quadraticCurveTo(rx, -ry, rx, -ry * 0.25);
+    ctx.lineTo(rx * 0.84, ry * 0.52);
+    ctx.quadraticCurveTo(0, ry * 1.06, -rx * 0.84, ry * 0.52);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    if (driver.hairStyle === "backwards_cap") {
+        ctx.save();
+        if (expression === 'shock' || expression === 'zapped') ctx.translate(0, -6);
+        drawBackwardsCap(ctx, rx, ry);
+        ctx.restore();
+    }
+
+    drawFacialHairAndDetails(ctx, driver, rx, ry);
+
+    if (expression === 'shock' || expression === 'zapped') {
+        // Wide shocked eyes peeking OVER slipped-down shades!
+        for (const ex of [-15, 15]) {
+            ctx.fillStyle = '#ffffff';
+            ctx.strokeStyle = '#111';
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.ellipse(ex, -14, 10, 12, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#111';
+            ctx.beginPath();
+            ctx.arc(ex, -14, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        // High alarmed eyebrows
+        ctx.strokeStyle = '#1a1412';
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-25, -28); ctx.quadraticCurveTo(-15, -36, -5, -29);
+        ctx.moveTo(5, -29); ctx.quadraticCurveTo(15, -36, 25, -28);
+        ctx.stroke();
+
+        // Shades slipped hilariously down onto the nose!
+        ctx.save();
+        ctx.translate(0, 14);
+        ctx.rotate(expression === 'zapped' ? 0.16 : 0.06);
+        drawShades(ctx, driver, rx * 0.88, ry * 0.78, time);
+        ctx.restore();
+
+        // Open shocked "O" mouth (or crooked zapped teeth!)
+        ctx.fillStyle = '#6b1520';
+        ctx.strokeStyle = '#111';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.ellipse(0, 24, expression === 'zapped' ? 16 : 12, 13, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        if (expression === 'zapped') {
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(-11, 16, 22, 6);
+            ctx.fillRect(-10, 26, 20, 5);
+            // Crackling electric purple sparks around head!
+            ctx.strokeStyle = '#e879f9';
+            ctx.lineWidth = 2.6;
+            for (let i = 0; i < 6; i++) {
+                const a = i * Math.PI / 3 + time * 9;
+                const r1 = 48, r2 = 66 + (i % 2) * 10;
+                ctx.beginPath();
+                ctx.moveTo(Math.cos(a) * r1, -6 + Math.sin(a) * r1);
+                ctx.lineTo(Math.cos(a + 0.14) * ((r1 + r2) / 2), -6 + Math.sin(a + 0.14) * ((r1 + r2) / 2));
+                ctx.lineTo(Math.cos(a) * r2, -6 + Math.sin(a) * r2);
+                ctx.stroke();
+            }
+        }
+    } else {
+        // Obnoxious laughing expression!
+        drawShades(ctx, driver, rx, ry, time);
+        ctx.strokeStyle = "#8a4b2a";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(0, -ry * 0.04); ctx.lineTo(5, ry * 0.15); ctx.lineTo(-3, ry * 0.17);
+        ctx.stroke();
+
+        ctx.fillStyle = '#6b1520';
+        ctx.strokeStyle = '#111';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(0, 14, 18, 0.08 * Math.PI, 0.92 * Math.PI);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(-14, 15, 28, 6);
+        if (driver.hasGoldTooth) {
+            ctx.fillStyle = '#ffd700';
+            ctx.fillRect(4, 15, 7, 6);
+        }
+    }
+
+    ctx.restore();
+}
+
+export function drawStandingDriver(ctx, driver, opts = {}) {
+    const {
+        x = 0,
+        y = 0,
+        scale = 1,
+        facing = 1,          // 1 = faces right, -1 = faces left
+        pose = 'idle',       // 'idle' | 'sip' | 'point' | 'flex' | 'cash' | 'shock' | 'laugh'
+        expression = 'smug', // 'smug' | 'shock' | 'laugh' | 'zapped'
+        time = 0,
+        reducedMotion = false
+    } = opts;
+
+    const bob = reducedMotion ? 0 : Math.sin(time * (pose === 'laugh' ? 14 : 4.2)) * (pose === 'laugh' ? 5 : 3);
+    const pantsColor = driver.outfitStyle === 'open_silk' ? '#e2e8f0' : '#283b59';
+    const shoeColor = driver.outfitStyle === 'open_silk' ? '#ffffff' : '#f5fcff';
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(facing * scale, scale);
+    ctx.lineCap = 'round';
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+    ctx.beginPath();
+    ctx.ellipse(0, 4, 62, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Confident wide street-racer stance legs
+    for (const side of [-1, 1]) {
+        const kneeX = side * 26;
+        const kneeY = -44;
+        const ankleX = side * 32;
+        const ankleY = -8;
+        limb(ctx, side * 18, -86 + bob, kneeX, kneeY + bob * 0.4, 28, pantsColor);
+        limb(ctx, kneeX, kneeY + bob * 0.4, ankleX, ankleY, 24, pantsColor);
+        limb(ctx, ankleX - 4, ankleY, ankleX + 18, ankleY, 15, shoeColor);
+        limb(ctx, ankleX - 6, ankleY + 5, ankleX + 20, ankleY + 5, 4, driver.suitColor);
+    }
+
+    // Upper body (torso + expressive arms + head)
+    ctx.translate(0, -168 + bob);
+    if (pose === 'laugh') ctx.rotate(-0.08);
+    else if (pose === 'point') ctx.rotate(0.07);
+    else if (pose === 'shock') ctx.rotate(-0.06);
+
+    const drawArm = (side, elbowX, elbowY, wristX, wristY) => {
+        limb(ctx, side * 42, 16, elbowX, elbowY, 22, driver.skin);
+        if (driver.outfitStyle !== 'bro_tank') {
+            limb(ctx, side * 42, 16, side * 42 + (elbowX - side * 42) * 0.46, 16 + (elbowY - 16) * 0.46, 25, driver.suitColor);
+        }
+        limb(ctx, elbowX, elbowY, wristX, wristY, 18, driver.skin);
+        // Gold watch or wristband
+        limb(ctx, wristX - side * 4, wristY + 3, wristX + side * 4, wristY - 2, 6,
+            driver.outfitStyle === 'bro_tank' ? '#39ff14' : '#ffd700');
+        ctx.fillStyle = driver.skin;
+        ctx.strokeStyle = '#070b16';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(wristX, wristY, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+    };
+
+    // Back arm (left side = -1)
+    if (pose === 'flex') {
+        drawArm(-1, -78, 10, -64, -30);
+    } else if (pose === 'shock') {
+        drawArm(-1, -74, 4, -84, -44);
+    } else if (pose === 'laugh') {
+        drawArm(-1, -66, 44, -22, 58); // Holding belly laughing!
+    } else {
+        drawArm(-1, -66, 44, -48, 76); // Hand on hip
+    }
+
+    // Torso
+    drawDoucheyTorso(ctx, driver, 102, 87);
+
+    // Front expressive arm (right side = +1, towards whoever they're facing!)
+    if (pose === 'sip') {
+        const sipLift = reducedMotion ? 0 : Math.sin(time * 3.2) * 5;
+        drawArm(1, 68, 40, 56, -8 + sipLift);
+        // Tiny iconic white plastic Hialeah cafecito cup + rising aroma steam!
+        ctx.save();
+        ctx.translate(64, -18 + sipLift);
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#111';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-9, -10); ctx.lineTo(9, -10); ctx.lineTo(6, 12); ctx.lineTo(-6, 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#3b1d0a';
+        ctx.fillRect(-7, -10, 14, 4);
+        // Steam curls
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+        ctx.lineWidth = 2;
+        for (const sx of [-4, 3]) {
+            ctx.beginPath();
+            ctx.moveTo(sx, -14);
+            ctx.quadraticCurveTo(sx + Math.sin(time * 5 + sx) * 5, -24, sx, -34);
+            ctx.stroke();
+        }
+        ctx.restore();
+    } else if (pose === 'point' || pose === 'laugh') {
+        const jab = reducedMotion ? 0 : Math.sin(time * 9) * 5;
+        drawArm(1, 76, 18, 124 + jab, 8);
+        // Pointing finger
+        limb(ctx, 124 + jab, 8, 144 + jab, 5, 7, driver.skin);
+    } else if (pose === 'flex') {
+        drawArm(1, 78, 10, 64, -30);
+    } else if (pose === 'cash') {
+        const wave = reducedMotion ? 0 : Math.sin(time * 7) * 5;
+        drawArm(1, 74, 30, 114, 14 + wave);
+        // Thick fanned wad of "$305" green cash bills!
+        ctx.save();
+        ctx.translate(124, 8 + wave);
+        for (const ang of [-0.32, -0.1, 0.14]) {
+            ctx.save();
+            ctx.rotate(ang);
+            ctx.fillStyle = '#22c55e';
+            ctx.strokeStyle = '#14532d';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.roundRect(-8, -22, 34, 20, 3);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#dcfce7';
+            ctx.font = 'bold 11px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('$', 9, -8);
+            ctx.restore();
+        }
+        ctx.restore();
+    } else if (pose === 'shock') {
+        drawArm(1, 74, 4, 84, -44);
+    } else {
+        drawArm(1, 66, 44, 50, 76);
+    }
+
+    // Head
+    ctx.save();
+    ctx.translate(0, -32);
+    ctx.rotate(reducedMotion ? 0 : Math.sin(time * 3.5) * 0.06);
+    ctx.scale(1.06, 1.06);
+    drawActingHead(ctx, driver, time, expression);
+    ctx.restore();
+
+    ctx.restore();
 }
 
 export function drawFlyingAccessory(ctx, prop, canvasW, canvasH) {
@@ -784,6 +1069,33 @@ export function drawFlyingAccessory(ctx, prop, canvasW, canvasH) {
 }
 
 export function drawDriverFlying(ctx, driver, x, y, scale, spin, t) {
+    const crashImg = getCrashImage(driver?.id);
+    if (crashImg && crashImg.complete && crashImg.naturalWidth > 0) {
+        const cw = crashImg.naturalWidth / 2;
+        const ch = crashImg.naturalHeight;
+        const size = 256 * scale;
+        const wobble = 1 + Math.sin(t * 28) * 0.03;
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(spin);
+        ctx.scale(wobble, 1 / wobble);
+
+        // Soft rim backlight so the flying driver pops over night asphalt or space
+        const rim = ctx.createRadialGradient(0, 0, size * 0.12, 0, 0, size * 0.56);
+        rim.addColorStop(0, 'rgba(255, 220, 140, 0.28)');
+        rim.addColorStop(1, 'rgba(255, 180, 60, 0)');
+        ctx.fillStyle = rim;
+        ctx.beginPath();
+        ctx.arc(0, 0, size * 0.56, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(crashImg, 0, 0, cw, ch, -size / 2, -size / 2, size, size);
+        ctx.restore();
+        return;
+    }
+
     const flail = Math.sin(t * 42);
     const suit = driver.suitColor;
     const armSkin = driver.outfitStyle === "bro_tank" ? driver.skin : suit;
@@ -819,7 +1131,7 @@ export function drawDriverFlying(ctx, driver, x, y, scale, spin, t) {
     // Douchey signature torso (popped polo / open silk + Cuban chain / bro tank!)
     ctx.save();
     ctx.translate(0, 4);
-    drawDoucheyTorso(ctx, driver, 76, 68, false);
+    drawDoucheyTorso(ctx, driver, 76, 68);
     ctx.restore();
 
     // Wildly flailing outstretched arms
@@ -900,6 +1212,54 @@ export function drawDriverSplatOnGlass(ctx, driver, opts) {
         isSliding = false,
         sl = 0
     } = opts;
+
+    const crashImg = getCrashImage(driver?.id);
+    if (crashImg && crashImg.complete && crashImg.naturalWidth > 0) {
+        const cw = crashImg.naturalWidth / 2;
+        const ch = crashImg.naturalHeight;
+        const drawSize = 420 * baseScale;
+        const dragStretch = 1 + Math.min(0.14, Math.abs(handDragY) / 360);
+
+        ctx.save();
+        ctx.translate(faceX, faceY + 26 * baseScale);
+        ctx.scale(squashX, squashY * dragStretch);
+
+        // Subtle glass contact shadow + cold lens reflection halo
+        const shadow = ctx.createRadialGradient(0, 10, drawSize * 0.14, 0, 10, drawSize * 0.48);
+        shadow.addColorStop(0, 'rgba(2, 6, 18, 0.46)');
+        shadow.addColorStop(1, 'rgba(2, 6, 18, 0)');
+        ctx.fillStyle = shadow;
+        ctx.beginPath();
+        ctx.arc(0, 10, drawSize * 0.48, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(crashImg, cw, 0, cw, ch, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
+
+        // Subtle pressed-glass condensation sheen over nose & palms
+        const sheen = ctx.createRadialGradient(0, -18, 4, 0, -18, 125 * baseScale);
+        sheen.addColorStop(0, 'rgba(255, 255, 255, 0.14)');
+        sheen.addColorStop(0.55, 'rgba(220, 240, 255, 0.05)');
+        sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = sheen;
+        ctx.beginPath();
+        ctx.ellipse(0, -16, 120 * baseScale, 82 * baseScale, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Sleek golden PS2 glint stars orbiting overhead while dizzy
+        if (st > 0.18) {
+            for (let s = 0; s < 3; s++) {
+                const ang = t * 4.2 + (s / 3) * Math.PI * 2;
+                const sx = Math.cos(ang) * 96 * baseScale;
+                const sy = (-168 + Math.sin(ang) * 18) * baseScale;
+                const r = (9 + Math.sin(ang) * 3) * baseScale;
+                drawGlintStar(ctx, sx, sy, r, t * 5 + s, 0.92);
+            }
+        }
+
+        ctx.restore();
+        return;
+    }
 
     const armColor = driver.outfitStyle === "bro_tank" ? driver.skin : driver.suitColor;
 
@@ -1052,7 +1412,7 @@ export function drawDriverSplatOnGlass(ctx, driver, opts) {
 
     ctx.save();
     ctx.translate(0, -16);
-    drawDoucheyTorso(ctx, driver, 124, 92, false);
+    drawDoucheyTorso(ctx, driver, 124, 92);
     ctx.restore();
     ctx.restore();
 
@@ -1300,7 +1660,7 @@ function dance(ctx, driver, time) {
     ctx.translate(0, -32 + Math.sin(phase * 2) * 4);
     ctx.rotate(Math.sin(phase - 0.58) * 0.31);
     ctx.scale(1.1, 1.1);
-    drawSmugHead(ctx, driver, time, true);
+    drawSmugHead(ctx, driver, time);
     ctx.restore();
 }
 
@@ -1361,9 +1721,10 @@ export function drawVictory(ctx, driver, rival, time, playerWon, crashReason, le
     ctx.fillRect(-245, 605, 490, 56);
     ctx.font = 'bold 18px Arial, sans-serif';
     ctx.fillStyle = '#56e8ff';
-    ctx.fillText(level === 2 ? 'ENTER   RUN AGAIN' : 'ENTER   REMATCH', -113, 640);
+    const enterAction = level === 2 ? 'RUN AGAIN' : playerWon ? 'NEXT LEVEL' : 'REMATCH';
+    ctx.fillText(`ENTER   ${enterAction}`, -113, 640);
     ctx.fillStyle = '#fff';
-    ctx.fillText('M   SWITCH MENG', 111, 640);
+    ctx.fillText('M   GARAGE', 111, 640);
     if (level === 1 && playerWon) {
         ctx.fillStyle = '#7329c9';
         ctx.fillRect(-175, 667, 350, 43);

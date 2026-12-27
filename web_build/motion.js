@@ -32,10 +32,23 @@ export function nextSpeed(car, speed, dt, throttle, brake, boost) {
 }
 
 export function nextLateralSpeed(car, vx, speed, steer, dt) {
+    // Keyboard steering is full lock or neutral. Settle sooner on release
+    // and scrub lateral momentum when the player changes direction. The
+    // rival uses proportional steering and predicts its own braking.
+    const player = car.game?.car1 === car;
+    const rocket = car.flight?.locked;
     if (steer === 0) {
-        vx *= 0.82;
+        const retention = player ? (rocket ? .76 : .735) : .82;
+        vx *= retention ** (dt / PHYSICS_STEP);
         return Math.abs(vx) < 2 ? 0 : vx;
     }
     const authority = clamp(speed / 90, 0.25, 1);
-    return clamp(vx + steer * car.steerPower * authority * dt, -car.maxSteerSpeed, car.maxSteerSpeed);
+    const response = player ? (rocket ? 1.06 : 1.14) : 1;
+    const change = steer * car.steerPower * authority * dt;
+    if (player && steer * vx < 0) {
+        // Spend the extra grip only on stopping, never on the new turn.
+        const grip = rocket ? 1.45 : 1.75;
+        vx += Math.sign(steer) * Math.min(Math.abs(vx), Math.abs(change) * (grip - response));
+    }
+    return clamp(vx + change * response, -car.maxSteerSpeed, car.maxSteerSpeed);
 }

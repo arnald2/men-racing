@@ -1,26 +1,41 @@
 // --- main.js ---
 import { selectMusic, rocketDrop, sputter } from './music.js?v=27';
-import { drawSurge } from './surge.js?v=26';
+import { drawSurge } from './surge.js?v=42';
 import { shopsForBlock, paintShops, paintFoodTruck, streetSigns } from './roadside.js?v=21';
-import { StreetRun } from './street-run.js?v=28';
-import { drawMenu, menuHit } from './menu.js?v=28';
-import { createCourse, equipRocket, updateTimeRun, DRAG_CAR_WIDTH, laneOffset, RUN_METERS, PIXELS_PER_METER } from './time-course.js?v=28';
-import { TimeRun, drawPrologue, prologueHit, loadTimeArt } from './time-art.js?v=28';
+import { StreetRun } from './street-run.js?v=44';
+import { drawMenu, menuHit } from './menu.js?v=37';
+import { createCourse, equipRocket, updateTimeRun, DRAG_CAR_WIDTH, laneOffset, RUN_METERS, PIXELS_PER_METER } from './time-course.js?v=30';
+import { TimeRun, drawPrologue, prologueHit, loadTimeArt } from './time-art.js?v=44';
+import {
+    createCutscene,
+    advanceCutscene,
+    nextCutsceneBeat,
+    skipCutscene,
+    cutsceneHit,
+    drawCutscene,
+    loadCutsceneArt
+} from './cutscenes.js?v=44';
 import { glow, lightStreet, makeRoad, reflect } from './lighting.js?v=10';
 import { CAR_TYPES, randRange, clamp } from './utils.js?v=7';
 import { Input } from './input.js?v=8';
-import { PHYSICS_STEP } from './motion.js?v=26';
+import { PHYSICS_STEP } from './motion.js?v=42';
 import { resolveRacerContact } from './contact.js?v=10';
-import { Car } from './car.js?v=28';
-import { AIController } from './ai.js?v=26';
+import { Car } from './car.js?v=42';
+import { AIController } from './ai.js?v=42';
 import { ParticleSystem } from './particles.js?v=10';
 import {
     drawVictory,
+    loadVictoryArt
+} from './victory.js?v=43';
+import {
     drawFlyingAccessory,
     drawDriverFlying,
-    drawDriverSplatOnGlass
-} from './drivers.js?v=18';
+    drawDriverSplatOnGlass,
+    loadCrashArt
+} from './drivers.js?v=43';
 
+// The opening films follow Chad's blue coupe and Ricky's red coupe in both chapters.
+const [PLAYER, RIVAL] = CAR_TYPES;
 const RACE_METERS = 600;
 const BLACKOUT_SECONDS = 1.4;
 const TILE_HEIGHT = 512;
@@ -33,18 +48,20 @@ class Game {
 
         this.level = 1;
         this.gameState = 'MENU';
+        this.useTime3D = true;
 
-        // Menu Selection
-        this.selectedCarIndex = 0;
-        this.lastInputTime = 0; // Debounce
+        this.prologueTime = 0;
         const hitTest = event => {
-            if (this.gameState !== 'MENU' && this.gameState !== 'PROLOGUE' && !this.canAdvance()) return null;
+            if (this.gameState !== 'MENU' && this.gameState !== 'PROLOGUE' &&
+                this.gameState !== 'CUTSCENE' && !this.canAdvance() && !this.canReplayEnding()) return null;
             const rect = this.canvas.getBoundingClientRect();
             const x = (event.clientX - rect.left) * this.canvas.width / rect.width;
             const y = (event.clientY - rect.top) * this.canvas.height / rect.height;
-            if (this.gameState === 'MENU') return menuHit(x, y);
+            if (this.gameState === 'MENU') return menuHit(x, y, this.cameraMode, this.cameraNotice);
             if (this.gameState === 'PROLOGUE') return prologueHit(x, y);
+            if (this.gameState === 'CUTSCENE') return cutsceneHit(x, y);
             if (this.canAdvance() && x >= 465 && x <= 815 && y >= 667 && y <= 710) return 'level2';
+            if (this.canReplayEnding() && x >= 465 && x <= 815 && y >= 676 && y <= 714) return 'replayEnding';
             return null;
         };
         this.canvas.addEventListener('pointermove', event => {
@@ -52,28 +69,54 @@ class Game {
         });
         this.canvas.addEventListener('click', event => {
             const hit = hitTest(event);
-            if (hit === 'race') this.startRace();
+            if (this.gameState === 'CUTSCENE') {
+                if (hit === 'skip' && skipCutscene(this.cutscene, true)) this.finishCutscene();
+                else if (hit === 'next' && nextCutsceneBeat(this.cutscene, true)) this.finishCutscene();
+                else if (hit === 'menu') this.returnToMenu();
+                return;
+            }
+            if (hit === 'race') this.startCutscene(this.gameState === 'PROLOGUE' ? 2 : 1);
             else if (hit === 'level2') this.showPrologue();
+            else if (hit === 'replayEnding') this.startCutscene('2_end');
+            else if (hit === 'timeView') this.setTimeView(!this.useTime3D);
             else if (hit === 'camera') this.toggleCamera();
+            else if (hit === '3d') this.setCamera('3d');
             else if (hit === 'menu') this.returnToMenu();
-            else if (hit === 'prev') this.cycleDriver(-1);
-            else if (hit === 'next') this.cycleDriver(1);
-            else if (hit !== null) this.selectedCarIndex = hit;
         });
 
         // Handle single taps here so a short press between two renders still works.
         window.addEventListener('keydown', event => {
             if (event.repeat || event.ctrlKey || event.metaKey || event.altKey ||
                 event.target instanceof HTMLButtonElement) return;
-            if (this.gameState === 'MENU' && event.key.toLowerCase() === 'v') {
+            if (this.gameState === 'CUTSCENE') {
+                const lower = event.key.toLowerCase();
+                if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowRight') {
+                    if (event.key === ' ') event.preventDefault();
+                    if (nextCutsceneBeat(this.cutscene)) this.finishCutscene();
+                } else if (event.key === 'Escape' || lower === 'm') {
+                    this.returnToMenu();
+                }
+                return;
+            }
+            if (this.gameState === 'PROLOGUE' && event.key.toLowerCase() === 'v') {
+                this.setTimeView(!this.useTime3D);
+            } else if (this.gameState === 'MENU' && event.key === 'Enter') {
+                this.startCutscene(1);
+            } else if (this.gameState === 'MENU' && event.key.toLowerCase() === 'v') {
                 this.toggleCamera();
             } else if (event.key === '2' && (this.gameState === 'MENU' || this.canAdvance())) {
                 this.showPrologue();
-            } else if (event.key === 'Enter' && (this.gameState === 'PROLOGUE' || this.raceFinished)) {
-                this.startRace();
+            } else if (event.key.toLowerCase() === 'c' && this.canReplayEnding()) {
+                this.startCutscene('2_end');
+            } else if (event.key === 'Enter' && this.gameState === 'PROLOGUE') {
+                this.startCutscene(2);
+            } else if (event.key === 'Enter' && this.raceFinished) {
+                if (this.canAdvance()) this.showPrologue();
+                else this.startRace();
             } else if (this.level === 2 && this.raceStarted && !this.raceFinished && event.key === 'Shift') {
                 if (!this.car1.flight.locked) this.car1.flight.tapped = true;
-            } else if (this.level === 2 && event.key === 'Escape') {
+            } else if ((this.gameState === 'RACING' || this.gameState === 'PROLOGUE') &&
+                (event.key === 'Escape' || event.key.toLowerCase() === 'm')) {
                 this.returnToMenu();
             }
         });
@@ -95,16 +138,16 @@ class Game {
         this.vignette.addColorStop(1, '#010418bc');
         this.roadX = this.canvas.width / 2 - this.roadWidth / 2;
         this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-        this.setCamera(new URLSearchParams(location.search).get('camera') === 'chase');
+        this.setCamera(new URLSearchParams(location.search).get('camera'));
         this.overpassY = -4580;
         this.overpassHeight = 310;
 
-        // Entities will be init after selection
+        // Entities will be init at launch
         this.car1 = null;
         this.car2 = null;
         this.aiController = null;
-        this.playerDriver = CAR_TYPES[0].driver;
-        this.aiDriver = CAR_TYPES[1].driver;
+        this.playerDriver = PLAYER.driver;
+        this.aiDriver = RIVAL.driver;
 
         // Landscape, Traffic, Overpass & Cross-Street objects
         this.envObjects = [];
@@ -119,9 +162,11 @@ class Game {
         this.cameraLeadOffset = 0.0;
         this.carTrailHistory = [];
 
-        // Funny Driver Camera-Splat (Player) & Fast Non-Distracting Camera-Bounce (Opponent)
+        // Funny Driver Camera-Splat (Player), Rival Bounce & Opening/Ending Cutscenes
         this.driverSplat = null;
         this.opponentBounce = null;
+        this.cutscene = null;
+        this.l2OutroShown = false;
         this.winner = null;
         this.victoryFrame = null;
 
@@ -156,25 +201,96 @@ class Game {
         return this.level === 1 && this.winner === this.playerDriver;
     }
 
+    canReplayEnding() {
+        return this.level === 2 && !!this.winner && this.gameState === 'FINISHED';
+    }
+
     showPrologue() {
         this.level = 2;
         selectMusic(this.level);
         this.gameState = 'PROLOGUE';
+        this.cutscene = null;
+        this.l2OutroShown = false;
         this.raceFinished = false;
         this.raceStarted = false;
         this.canvas.style.cursor = '';
-        this.lastInputTime = 0;
+        this.prologueTime = 0;
         this.gridQueue = null;
         this.victoryFrame = null;
         this.winner = null;
         document.getElementById('ui-layer').style.display = 'none';
         loadTimeArt();
+        this.setTimeView(this.useTime3D);
+        loadCutsceneArt(2);
+    }
+
+    setTimeView(enabled) {
+        this.useTime3D = enabled;
+        this.timeViewNotice = '';
+        if (!enabled || this.time3D) return;
+        this.timeViewNotice = 'LOADING 3D';
+        const fallback = error => {
+            console.warn('Alien NOS switching to Classic', error);
+            this.useTime3D = false;
+            this.timeViewNotice = '3D UNAVAILABLE';
+            this.time3D?.dispose();
+            this.time3D = null;
+        };
+        import('./time-3d.js?v=44').then(({ Time3D }) => {
+            if (!this.useTime3D || this.time3D) return;
+            this.time3D = new Time3D(this, loadTimeArt(), fallback);
+            this.timeViewNotice = '';
+        }).catch(fallback);
+    }
+
+    startCutscene(key = this.level) {
+        const isEnding = key === '2_end';
+        this.level = isEnding || key === 2 ? 2 : 1;
+        loadCutsceneArt(isEnding ? '2_end' : this.level);
+        selectMusic(this.level);
+        document.body.classList.remove('blackout');
+        this.gameState = 'CUTSCENE';
+        this.raceStarted = false;
+        this.driverSplat = null;
+        this.opponentBounce = null;
+        if (!isEnding) {
+            this.raceFinished = false;
+            this.winner = null;
+            this.victoryFrame = null;
+        }
+        this.canvas.style.cursor = '';
+        this.ui.centerMsg.textContent = '';
+        document.getElementById('ui-layer').style.display = 'none';
+
+        this.playerDriver = PLAYER.driver;
+        this.aiDriver = RIVAL.driver;
+        this.cutscene = createCutscene(isEnding ? '2_end' : this.level, PLAYER, RIVAL);
+
+        // Clear launch keys so holding Enter from the menu or prologue doesn't insta-skip.
+        Input.keys['enter'] = false;
+        Input.keys[' '] = false;
+        if (this.level === 2 && !isEnding) loadTimeArt();
+    }
+
+    finishCutscene() {
+        if (this.cutscene?.mode === 'ending') {
+            this.cutscene = null;
+            this.gameState = 'FINISHED';
+            this.raceFinished = true;
+            this.winner = this.playerDriver;
+            this.victoryTime = BLACKOUT_SECONDS;
+            document.body.classList.remove('blackout');
+            return;
+        }
+        this.startRace(this.level);
     }
 
     startRace(level = this.level) {
         this.boostAge = Infinity;
         document.body.classList.remove('blackout');
         this.level = level;
+        this.cutscene = null;
+        this.l2OutroShown = false;
         this.finishLineY = this.startY - (level === 2 ? RUN_METERS : RACE_METERS) * PIXELS_PER_METER;
         this.canvas.style.cursor = '';
         this.gameState = 'RACING';
@@ -189,6 +305,7 @@ class Game {
         this.opponentBounce = null;
         this.winner = null;
         this.victoryFrame = null;
+        loadCrashArt();
 
         // Show UI
         const hud = document.getElementById('ui-layer');
@@ -197,16 +314,14 @@ class Game {
         this.ui.centerMsg.textContent = "";
         this.ui.centerMsg.style.fontSize = "5em";
 
-        // Init Cars & Selected Douchey Meng Drivers
+        // Restore both story drivers after a solo rocket run.
         const startY = this.startY;
-        const playerStats = CAR_TYPES[this.selectedCarIndex];
-        this.playerDriver = playerStats.driver;
+        this.playerDriver = PLAYER.driver;
 
         // Player (Left-center lane)
-        this.car1 = new Car(this, this.canvas.width / 2 - 80, startY, false, playerStats.color);
-        const aiStats = CAR_TYPES[(this.selectedCarIndex + 1) % CAR_TYPES.length];
-        this.aiDriver = aiStats.driver;
-        this.car2 = new Car(this, this.canvas.width / 2 + 36, startY, true, aiStats.color);
+        this.car1 = new Car(this, this.canvas.width / 2 - 80, startY, false, PLAYER.color);
+        this.aiDriver = RIVAL.driver;
+        this.car2 = new Car(this, this.canvas.width / 2 + 36, startY, true, RIVAL.color);
 
         if (this.level === 2) {
             // A drag start on Okeechobee. The rival stays on regular gas.
@@ -217,11 +332,14 @@ class Game {
             equipRocket(this.car1);
             this.generateEnvironment();
             this.timeRun = new TimeRun(this);
+            loadVictoryArt(2, this.playerDriver.id);
+            loadCutsceneArt('2_end');
         } else {
             this.streetRun?.reset();
             this.aiController = new AIController(this.car2);
             this.ui.p1.title.textContent = `YOU: ${this.playerDriver.firstName}`;
             this.ui.p2.title.textContent = `RIVAL: ${this.aiDriver.firstName}`;
+            loadVictoryArt(1);
             if (!this.gridQueue) this.generateEnvironment();
         }
         this.gridQueue = null;
@@ -236,47 +354,73 @@ class Game {
         this.finishLineY = this.startY - RACE_METERS * PIXELS_PER_METER;
         this.canvas.style.cursor = '';
         this.gameState = 'MENU';
+        this.cutscene = null;
+        this.l2OutroShown = false;
         this.raceStarted = false;
         this.raceFinished = false;
         this.driverSplat = null;
         this.opponentBounce = null;
         this.winner = null;
         this.victoryFrame = null;
-        this.lastInputTime = 0;
+        this.prologueTime = 0;
         this.ui.centerMsg.textContent = "";
         document.getElementById('ui-layer').style.display = 'none';
     }
 
-    setCamera(chase) {
+    setCamera(mode) {
         this.gridQueue = null;
-        if (chase) this.chaseView ??= new StreetRun(this);
-        else this.asphalt ??= this.ctx.createPattern(makeRoad(this.roadWidth), 'repeat');
-        this.streetRun = chase ? this.chaseView : null;
+        this.cameraMode = mode === '3d' || mode === 'chase' ? mode : 'top';
+        this.cameraNotice = '';
+        if (this.cameraMode === 'top') {
+            this.asphalt ??= this.ctx.createPattern(makeRoad(this.roadWidth), 'repeat');
+            this.streetRun = null;
+            return;
+        }
+        this.chaseView ??= new StreetRun(this);
+        this.streetRun = this.chaseView;
+        if (mode !== '3d') return;
+        if (this.threeView) {
+            this.streetRun = this.threeView;
+            return;
+        }
+        // Keep both Canvas modes independent of WebGL and the optional download.
+        this.cameraNotice = 'LOADING 3D…';
+        this.loading3d ??= Promise.all([
+            import('./street-3d.js?v=44'),
+            this.chaseView.sky.decode().catch(() => {}) // The procedural sky can stand alone.
+        ]);
+        this.loading3d.then(([{ Street3D }]) => {
+            if (this.cameraMode !== '3d' || this.threeView) return;
+            this.threeView = new Street3D(this, error => this.fallbackToChase(error));
+            this.cameraNotice = '';
+            this.attachChaseView(this.threeView);
+        }).catch(error => this.fallbackToChase(error));
+    }
+
+    // A late module load or context loss can also happen during the crash
+    // animation. Bind to the live cars and traffic without re-rolling the grid.
+    attachChaseView(view) {
+        this.streetRun = view;
+        if (this.level !== 1) return;
+        const onTrack = this.gameState === 'RACING' || this.gameState === 'FINISHED';
+        if (this.gridQueue || onTrack) view.buildScenery();
+        if (onTrack) view.reset();
+    }
+
+    fallbackToChase(error) {
+        console.warn('3D chase unavailable', error);
+        this.threeView?.dispose();
+        this.threeView = null;
+        if (this.cameraMode !== '3d') return;
+        this.cameraMode = 'chase';
+        this.cameraNotice = '3D UNAVAILABLE';
+        this.attachChaseView(this.chaseView);
     }
 
     toggleCamera() {
-        this.setCamera(!this.streetRun);
-    }
-
-    cycleDriver(step) {
-        this.selectedCarIndex = (this.selectedCarIndex + step + CAR_TYPES.length) % CAR_TYPES.length;
-        this.lastInputTime = 0;
-    }
-
-    updateMenu(dt) {
-        this.lastInputTime += dt;
-        if (this.lastInputTime < 0.15) return;
-
-        if (Input.keys['arrowleft'] || Input.keys['arrowup'] || Input.keys['a'] || Input.keys['w']) {
-            this.cycleDriver(-1);
-        }
-        if (Input.keys['arrowright'] || Input.keys['arrowdown'] || Input.keys['d'] || Input.keys['s']) {
-            this.cycleDriver(1);
-        }
-        if (Input.keys['enter']) {
-            this.startRace();
-            this.lastInputTime = 0;
-        }
+        // A failed attempt at 3D must not trap the selector in chase mode.
+        const next = { top: 'chase', chase: this.cameraNotice ? 'top' : '3d', '3d': 'top' };
+        this.setCamera(next[this.cameraMode]);
     }
 
     onCarExploded(car, reason = "OVERHEAT") {
@@ -342,7 +486,7 @@ class Game {
             startY,
             impactX,
             impactY,
-            driver: driver || CAR_TYPES[1].driver,
+            driver: driver || RIVAL.driver,
             impactTap: 0,
             hitTriggered: false,
             cracks,
@@ -427,7 +571,7 @@ class Game {
             ringCracks.push(ringPts);
         }
 
-        const activeDriver = driver || this.playerDriver || CAR_TYPES[0].driver;
+        const activeDriver = driver || this.playerDriver || PLAYER.driver;
 
         this.driverSplat = {
             active: true,
@@ -566,7 +710,7 @@ class Game {
             document.getElementById('ui-layer').style.display = 'none';
         } else {
             this.ui.centerMsg.style.fontSize = '2.8em';
-            this.ui.centerMsg.textContent = 'BOTH WRECKED!\n\nENTER: REMATCH  |  M: SWITCH MENG';
+            this.ui.centerMsg.textContent = 'BOTH WRECKED!\n\nENTER: REMATCH  |  M: GARAGE';
         }
     }
 
@@ -694,14 +838,15 @@ class Game {
     }
 
     update(dt) {
-        if (this.gameState === 'MENU') {
-            this.updateMenu(dt);
-            return;
-        }
+        if (this.gameState === 'MENU') return;
 
         if (this.gameState === 'PROLOGUE') {
-            this.lastInputTime += dt;
+            this.prologueTime += dt;
             if (Input.isPressed('m')) this.returnToMenu();
+            return;
+        }
+        if (this.gameState === 'CUTSCENE') {
+            if (advanceCutscene(this.cutscene, dt)) this.finishCutscene();
             return;
         }
         if (this.gameState === 'FINISHED' || this.raceFinished) {
@@ -717,8 +862,15 @@ class Game {
                 this.updateDriverSplat(dt);
             } else if (this.winner) {
                 this.victoryTime += dt;
-                if (this.level === 2 && this.victoryTime >= BLACKOUT_SECONDS &&
-                    this.victoryTime - dt < BLACKOUT_SECONDS) document.body.classList.remove('blackout');
+                if (this.level === 2 && this.victoryTime >= BLACKOUT_SECONDS) {
+                    if (!this.l2OutroShown) {
+                        this.l2OutroShown = true;
+                        document.body.classList.remove('blackout');
+                        this.startCutscene('2_end');
+                        return;
+                    }
+                    document.body.classList.remove('blackout');
+                }
             }
             return;
         }
@@ -910,7 +1062,7 @@ class Game {
     }
 
     prepareGrid() {
-        // Warm the starting grid a section at a time during driver selection.
+        // Warm the starting grid a section at a time on the title screen.
         if (!this.gridQueue) {
             this.generateEnvironment();
             if (this.streetRun) {
@@ -2341,31 +2493,32 @@ class Game {
         // Flying douchey shades/cap
         drawFlyingAccessory(ctx, ob.prop, w, h);
 
-        // Quick funny comic callout badge ("NOT COOL BRO!" / "AY MENG!!" / "RIGGED BRO!!")
-        if (st < 0.58) {
-            const alpha = st < 0.35 ? 1 : (1 - (st - 0.35) / 0.23);
-            const pop = Math.min(1.05, 0.5 + st * 5.2);
+        // PS2 beveled HUD callout pill ("NOT COOL BRO!" / "AY MENG!!" / "RIGGED BRO!!")
+        if (st < 0.62) {
+            const alpha = st < 0.38 ? 1 : (1 - (st - 0.38) / 0.24);
+            const pop = Math.min(1.04, 0.55 + st * 4.8);
             const label = driver.bounceWord || "BRUH!!";
             ctx.save();
             ctx.translate(ob.impactX - 95, ob.impactY - 72);
-            ctx.rotate(-0.14);
+            ctx.rotate(-0.08);
             ctx.scale(pop, pop);
             ctx.globalAlpha = clamp(alpha, 0, 1);
 
-            ctx.fillStyle = "#fde047";
-            ctx.strokeStyle = "#dc2626";
-            ctx.lineWidth = 3.5;
             ctx.beginPath();
-            ctx.roundRect(-86, -22, 172, 42, 12);
+            ctx.moveTo(-88, -22); ctx.lineTo(96, -22); ctx.lineTo(88, 22); ctx.lineTo(-96, 22);
+            ctx.closePath();
+            const bg = ctx.createLinearGradient(-96, -22, 96, 22);
+            bg.addColorStop(0, 'rgba(5, 10, 24, 0.92)');
+            bg.addColorStop(1, 'rgba(18, 26, 52, 0.92)');
+            ctx.fillStyle = bg;
             ctx.fill();
+            ctx.strokeStyle = '#ff3b5c';
+            ctx.lineWidth = 2.4;
             ctx.stroke();
 
-            ctx.font = "900 20px 'Segoe UI', Impact, sans-serif";
+            ctx.font = 'italic 900 20px Impact, "Arial Black", sans-serif';
             ctx.textAlign = "center";
-            ctx.lineWidth = 4;
-            ctx.strokeStyle = "#111";
-            ctx.strokeText(label, 0, 7);
-            ctx.fillStyle = "#ffffff";
+            ctx.fillStyle = "#fde047";
             ctx.fillText(label, 0, 7);
             ctx.restore();
         }
@@ -2379,7 +2532,7 @@ class Game {
 
         const w = this.canvas.width;
         const h = this.canvas.height;
-        const driver = ds.driver || this.playerDriver || CAR_TYPES[0].driver;
+        const driver = ds.driver || this.playerDriver || PLAYER.driver;
 
         // ============================================================
         // PHASE 1: DRIVER HURTLING FACE-FIRST TOWARD THE CAMERA LENS!
@@ -2549,45 +2702,44 @@ class Game {
         // Still draw ejected shades/snapback if it's flying through the corner of the screen
         drawFlyingAccessory(ctx, ds.prop, w, h);
 
-        // 4. Impact Comic Flash & Character-Specific Splat Callout ("MY HAIR!!" / "MY CHAIN!!" / "BRUUUH!!")
+        // 4. Impact Flash & PS2 Beveled HUD Callout ("MY HAIR!!" / "MY CHAIN!!" / "BRUUUH!!")
         if (st < 0.16) {
-            ctx.fillStyle = `rgba(255, 255, 255, ${((1 - st / 0.16) * 0.55).toFixed(2)})`;
+            ctx.fillStyle = `rgba(255, 255, 255, ${((1 - st / 0.16) * 0.45).toFixed(2)})`;
             ctx.fillRect(0, 0, w, h);
         }
-        if (st < 0.72) {
-            const burstAlpha = st < 0.40 ? 1 : (1 - (st - 0.40) / 0.32);
-            const popScale = Math.min(1.12, 0.5 + st * 4.5);
+        if (st < 0.78) {
+            const burstAlpha = st < 0.45 ? 1 : (1 - (st - 0.45) / 0.33);
+            const popScale = Math.min(1.06, 0.55 + st * 4.2);
             const callout = driver.splatWord || "SPLAT!";
             ctx.save();
-            ctx.translate(ds.impactX + 165, ds.impactY - 110);
-            ctx.rotate(-0.15);
+            ctx.translate(ds.impactX + 185, ds.impactY - 120);
+            ctx.rotate(-0.07);
             ctx.scale(popScale, popScale);
             ctx.globalAlpha = clamp(burstAlpha, 0, 1);
 
             ctx.beginPath();
-            const spikes = 14;
-            for (let i = 0; i < spikes * 2; i++) {
-                const r = i % 2 === 0 ? 86 : 56;
-                const a = (i / (spikes * 2)) * Math.PI * 2;
-                const bx = Math.cos(a) * r;
-                const by = Math.sin(a) * r * 0.56;
-                if (i === 0) ctx.moveTo(bx, by);
-                else ctx.lineTo(bx, by);
-            }
+            ctx.moveTo(-100, -28); ctx.lineTo(108, -28); ctx.lineTo(98, 28); ctx.lineTo(-110, 28);
             ctx.closePath();
-            ctx.fillStyle = "#ffdd00";
+            const bg = ctx.createLinearGradient(-110, -28, 108, 28);
+            bg.addColorStop(0, 'rgba(6, 10, 26, 0.92)');
+            bg.addColorStop(0.5, 'rgba(18, 26, 54, 0.94)');
+            bg.addColorStop(1, 'rgba(6, 10, 26, 0.92)');
+            ctx.fillStyle = bg;
             ctx.fill();
-            ctx.strokeStyle = "#dc2626";
-            ctx.lineWidth = 4;
+            ctx.strokeStyle = driver.suitColor || '#53e6ff';
+            ctx.lineWidth = 2.6;
             ctx.stroke();
 
-            ctx.font = "900 26px 'Segoe UI', Impact, sans-serif";
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
+            ctx.fillRect(-98, -26, 200, 10);
+
+            ctx.font = 'italic 900 28px Impact, "Arial Black", sans-serif';
             ctx.textAlign = "center";
-            ctx.lineWidth = 5.5;
-            ctx.strokeStyle = "#111";
-            ctx.strokeText(callout, 0, 9);
-            ctx.fillStyle = "#ffffff";
-            ctx.fillText(callout, 0, 9);
+            ctx.lineWidth = 5;
+            ctx.strokeStyle = "#030712";
+            ctx.strokeText(callout, 0, 10);
+            ctx.fillStyle = "#fde047";
+            ctx.fillText(callout, 0, 10);
             ctx.restore();
         }
 
@@ -2601,7 +2753,7 @@ class Game {
             ctx.roundRect(w / 2 - 225, h - 54, 450, 34, 8);
             ctx.fill();
             ctx.fillStyle = "#ffffff";
-            ctx.fillText("ENTER: RESTART  |  M: SWITCH MENG", w / 2, h - 31);
+            ctx.fillText("ENTER: RESTART  |  M: GARAGE", w / 2, h - 31);
             ctx.restore();
         }
 
@@ -2609,22 +2761,44 @@ class Game {
     }
 
     draw() {
+        const onTrack = !this.winner && (this.gameState === 'RACING' || this.gameState === 'FINISHED');
+        if (!onTrack || this.level !== 1 || this.streetRun !== this.threeView) this.threeView?.hide();
+        if (!onTrack || this.level !== 2 || !this.useTime3D) this.time3D?.hide();
         if (this.gameState === 'PROLOGUE') {
-            drawPrologue(this.ctx, this.lastInputTime);
+            drawPrologue(this.ctx, this.prologueTime, this.useTime3D, this.timeViewNotice);
+            return;
+        }
+        if (this.gameState === 'CUTSCENE') {
+            drawCutscene(this.ctx, this.cutscene, this.reducedMotion.matches);
+            if (this.level === 1) this.prepareGrid();
             return;
         }
         if (this.gameState === 'MENU') {
-            drawMenu(this.ctx, this.selectedCarIndex, !!this.streetRun);
+            drawMenu(this.ctx, this.cameraMode, this.cameraNotice);
+            loadCutsceneArt(1);
             this.prepareGrid();
             return;
         }
 
-        // Beyond the Big Bang there is no scene to freeze under the podium.
+        // Beyond the Big Bang: concerned zero-G float in pure nothingness.
         if (this.level === 2 && this.winner) {
             this.ctx.fillStyle = '#000';
             this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
             const time = this.victoryTime - BLACKOUT_SECONDS;
-            if (time >= 0) drawVictory(this.ctx, this.winner, null, time, true, null, 2);
+            if (time >= 0) {
+                drawVictory(this.ctx, this.winner, null, time, true, null, 2, this.reducedMotion.matches);
+            }
+            return;
+        }
+
+        // Level 1 Victory: full-screen PS2 CGI W 49th St wachineo victory party!
+        if (this.winner) {
+            const playerWon = this.winner === this.playerDriver;
+            const other = playerWon ? this.aiDriver : this.playerDriver;
+            drawVictory(
+                this.ctx, this.winner, other, this.victoryTime,
+                playerWon, this.car1.explosionReason, this.level, this.reducedMotion.matches
+            );
             return;
         }
 
@@ -2633,21 +2807,7 @@ class Game {
             this.updateUI(this.car1, this.ui.p1);
             this.updateUI(this.car2, this.ui.p2);
         }
-        if (!this.victoryFrame) this.drawRace();
-        if (this.winner) {
-            // Preserve the finish scene without re-rendering the street under the dance.
-            if (!this.victoryFrame) {
-                this.victoryFrame = document.createElement('canvas');
-                this.victoryFrame.width = this.canvas.width;
-                this.victoryFrame.height = this.canvas.height;
-                this.victoryFrame.getContext('2d').drawImage(this.canvas, 0, 0);
-            } else {
-                this.ctx.drawImage(this.victoryFrame, 0, 0);
-            }
-            const playerWon = this.winner === this.playerDriver;
-            const other = playerWon ? this.aiDriver : this.playerDriver;
-            drawVictory(this.ctx, this.winner, other, this.victoryTime, playerWon, this.car1.explosionReason, this.level);
-        }
+        this.drawRace();
     }
 
     roadTile(index) {
@@ -2892,13 +3052,14 @@ class Game {
     drawRace() {
         if (this.level === 2) {
             this.timeRun.draw(this.ctx);
-            if (this.driverSplat?.active) this.drawDriverSplat(this.ctx);
+            if (this.driverSplat?.active) this.drawDriverSplat(this.useTime3D && this.time3D ? this.time3D.hud : this.ctx);
             return;
         }
         if (this.streetRun) {
             this.streetRun.draw(this.ctx);
-            if (this.opponentBounce?.active) this.drawOpponentBounce(this.ctx);
-            if (this.driverSplat?.active) this.drawDriverSplat(this.ctx);
+            const hud = this.streetRun.hud ?? this.ctx;
+            if (this.opponentBounce?.active) this.drawOpponentBounce(hud);
+            if (this.driverSplat?.active) this.drawDriverSplat(hud);
             return;
         }
 

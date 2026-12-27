@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCourse, dragSpeed, equipRocket, updateRocket, updateTimeRun, racerAt, eraAt, laneOffset, visibleHazard,
-    yearsAgo, ERAS, PORTALS, PIXELS_PER_METER, DRAG_CAR_WIDTH, HAZARD_HALF_WIDTH, RUN_METERS } from '../web_build/time-course.js';
+    yearsAgo, ERAS, PORTALS, PIXELS_PER_METER, DRAG_CAR_WIDTH, HAZARD_HALF_WIDTH, RUN_METERS,
+    previewHazard, SIGHT_DISTANCE } from '../web_build/time-course.js';
 import { nextLateralSpeed, PHYSICS_STEP as dt } from '../web_build/motion.js';
 
 function setup() {
@@ -140,7 +141,7 @@ test('The rival stays on the street when the rocket leaves Hialeah', () => {
     const rival = car.game.car2 = {};
     car.game.aiDriver = {};
     launch(car);
-    for (let frame = 0; frame < 60 && car.flight.meters < PORTALS[0].at; frame++) {
+    for (let frame = 0; frame < 210 && car.flight.meters < PORTALS[0].at; frame++) {
         assert.equal(car.game.car2, rival);
         tick(car);
     }
@@ -149,21 +150,33 @@ test('The rival stays on the street when the rocket leaves Hialeah', () => {
     assert.equal(car.game.winner, undefined);
 });
 
-test('Each era gets faster and the final surge follows the last star', () => {
+test('Three seconds per wormhole preserve the pace between obstacles and the final surge', () => {
     const car = setup();
-    const last = car.game.timeCourse.hazards.at(-1).meters;
+    const hazards = car.game.timeCourse.hazards;
+    const last = hazards.at(-1).meters;
     car.game.timeCourse.hazards = [];
     launch(car);
     const ignition = car.flight.elapsed;
+    const transit = PORTALS.map(() => 0);
+    const mph = [];
     let beforeSurge;
     for (let frame = 0; frame < 1800 && !car.hasFinished; frame++) {
         const previousSpeed = car.speed;
+        const m = car.flight.meters;
+        const i = PORTALS.findIndex(era => m >= era.opensAt && m < era.at);
+        if (i >= 0) transit[i] += dt;
         tick(car);
+        if (car.flight.meters >= hazards[mph.length]?.meters) mph.push(car.speed * .24);
         assert.ok(car.speed > previousSpeed);
         if (car.flight.meters <= last) beforeSurge = car.speed;
     }
     assert.equal(car.hasFinished, true);
-    assert.ok(car.flight.elapsed - ignition < 14);
+    for (const time of transit) assert.ok(time > 2.8 && time < 3.3);
+    assert.ok(car.flight.elapsed - ignition < 22);
+    // Check the actual pace of every crossing, independent of tunnel length.
+    const target = [565,585,605,625,753,773,794,815,836,980,1003,1025,1049,1072];
+    assert.equal(mph.length, target.length);
+    assert.ok(mph.every((speed,i) => Math.abs(speed - target[i]) < 3));
     assert.ok(car.speed > beforeSurge * 1.35);
 });
 
@@ -187,7 +200,7 @@ test('Each crossing has one big obstacle, two clear lanes and time to steer', ()
     }
 });
 
-test('Only the nearest obstacle is shown until it clears the car', () => {
+test('The nearest obstacle keeps its brackets until it passes the bumper', () => {
     const course = createCourse();
     for (const h of course.hazards) {
         const era = ERAS[eraAt(h.meters)];
@@ -195,6 +208,32 @@ test('Only the nearest obstacle is shown until it clears the car', () => {
             assert.equal(visibleHazard(course, era, h.meters - distance), h);
         }
         assert.notEqual(visibleHazard(course, era, h.meters + 10), h);
+    }
+});
+
+test('A distant preview becomes the next threat without disappearing or crossing eras', () => {
+    const course = createCourse();
+    for (const era of PORTALS) {
+        const objects = course.hazards.filter(h => h.kind === era.hazard);
+        assert.equal(visibleHazard(course, era, objects[0].meters - SIGHT_DISTANCE - 1), undefined);
+        for (const [i, h] of objects.entries()) {
+            const next = objects[i+1];
+            if (!next) {
+                assert.equal(previewHazard(course, h, h.meters), undefined);
+                continue;
+            }
+            // The previous row must clear the bumper before a third one enters.
+            const firstSight = Math.max(next.meters - SIGHT_DISTANCE, i ? objects[i-1].meters + 9 : 0);
+            assert.ok(firstSight < h.meters - 110);
+            const previous = visibleHazard(course, era, firstSight - 1);
+            assert.notEqual(previewHazard(course, previous, firstSight - 1), next);
+            for (let m=firstSight; m<h.meters+9; m++) {
+                const active = visibleHazard(course,era,m);
+                assert.equal(active,h);
+                assert.equal(previewHazard(course,active,m),next);
+            }
+            assert.equal(visibleHazard(course,era,h.meters+9),next);
+        }
     }
 });
 

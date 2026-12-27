@@ -1,8 +1,8 @@
 // --- car.js ---
-import { dragSpeed, updateRocket } from './time-course.js?v=28';
+import { dragSpeed, updateRocket } from './time-course.js?v=30';
 import { drawRocket } from './alien-rocket.js?v=18';
 import { carLight, glow, headlights, reflect } from './lighting.js?v=10';
-import { STREET_ACCELERATION, nextSpeed, nextLateralSpeed } from './motion.js?v=26';
+import { STREET_ACCELERATION, nextSpeed, nextLateralSpeed } from './motion.js?v=42';
 import { randRange, clamp } from './utils.js?v=7';
 import { ParticleSystem } from './particles.js?v=10';
 import { Input } from './input.js?v=8';
@@ -202,7 +202,7 @@ export class Car {
         // Update Visual Steering Angle & NOS Wheelie Tilt-Up
         // The Level 2 camera tracks the car level. Only its exhaust banks.
         const targetSteerAngle = this.alienRocket ? 0 : clamp(this.velocity.x / this.maxSteerSpeed, -1, 1);
-        this.steerAngle += (targetSteerAngle - this.steerAngle) * Math.min(1, dt * 12);
+        this.steerAngle += (targetSteerAngle - this.steerAngle) * Math.min(1, dt * (this.isAI ? 12 : 17));
 
         const targetWheelie = this.alienRocket ? 0 :
             isBoosting ? 1.0 : ((isAccelerating && speed < 170 && speed > 15) ? 0.28 : 0.0);

@@ -1,12 +1,12 @@
 // W 49th St. All moving objects use the actual traffic and racer positions.
 import { clamp } from './utils.js?v=7';
-import { drawSurge } from './surge.js?v=26';
+import { drawSurge } from './surge.js?v=42';
 import { glow, reflect, headlights } from './lighting.js?v=10';
 import { shopsForBlock, marquee } from './roadside.js?v=21';
-import { chaseImage, chaseCar, driverTag } from './time-art.js?v=28';
-import { PIXELS_PER_METER } from './time-course.js?v=28';
+import { chaseImage, chaseCar, driverTag } from './time-art.js?v=44';
+import { PIXELS_PER_METER } from './time-course.js?v=30';
 import { StreetCamera, scaleAt, floorAt, HORIZON, REAR } from './street-camera.js?v=25';
-import { loadShops, drawBlock, pavement, drawPavement } from './street-surfaces.js?v=25';
+import { loadShops, drawBlock, pavement, drawPavement } from './street-surfaces.js?v=44';
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const cyan = '#64f6ff', pink = '#ff567d';
@@ -365,7 +365,7 @@ function panel(c,car,name,x,color) {
     box(c,car.temperature>75 ? '#ff3446' : '#ffb653',x+62,119,122*car.temperature/100,9);
 }
 
-function hud(c,g) {
+export function drawStreetHUD(c,g) {
     const me = g.car1, rival = g.car2;
     const meters = Math.max(0, Math.ceil((me.y-g.finishLineY)/PIXELS_PER_METER));
     const gap = Math.round((rival.y-me.y)/PIXELS_PER_METER);
@@ -573,7 +573,7 @@ export class StreetRun {
             }
             c.restore();
         }
-        if (!g.raceFinished) hud(c,g);
+        if (!g.raceFinished) drawStreetHUD(c,g);
         c.restore();
     }
 }
