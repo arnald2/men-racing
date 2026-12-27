@@ -2,10 +2,10 @@
 import { selectMusic, rocketDrop, sputter } from './music.js?v=27';
 import { drawSurge } from './surge.js?v=42';
 import { shopsForBlock, paintShops, paintFoodTruck, streetSigns } from './roadside.js?v=21';
-import { StreetRun } from './street-run.js?v=44';
-import { drawMenu, menuHit } from './menu.js?v=37';
+import { StreetRun } from './street-run.js?v=45';
+import { drawMenu, menuHit } from './menu.js?v=45';
 import { createCourse, equipRocket, updateTimeRun, DRAG_CAR_WIDTH, laneOffset, RUN_METERS, PIXELS_PER_METER } from './time-course.js?v=30';
-import { TimeRun, drawPrologue, prologueHit, loadTimeArt } from './time-art.js?v=44';
+import { TimeRun, drawPrologue, prologueHit, loadTimeArt } from './time-art.js?v=45';
 import {
     createCutscene,
     advanceCutscene,
@@ -14,7 +14,7 @@ import {
     cutsceneHit,
     drawCutscene,
     loadCutsceneArt
-} from './cutscenes.js?v=44';
+} from './cutscenes.js?v=45';
 import { glow, lightStreet, makeRoad, reflect } from './lighting.js?v=10';
 import { CAR_TYPES, randRange, clamp } from './utils.js?v=7';
 import { Input } from './input.js?v=8';
@@ -57,7 +57,7 @@ class Game {
             const rect = this.canvas.getBoundingClientRect();
             const x = (event.clientX - rect.left) * this.canvas.width / rect.width;
             const y = (event.clientY - rect.top) * this.canvas.height / rect.height;
-            if (this.gameState === 'MENU') return menuHit(x, y, this.cameraMode, this.cameraNotice);
+            if (this.gameState === 'MENU') return menuHit(x, y);
             if (this.gameState === 'PROLOGUE') return prologueHit(x, y);
             if (this.gameState === 'CUTSCENE') return cutsceneHit(x, y);
             if (this.canAdvance() && x >= 465 && x <= 815 && y >= 667 && y <= 710) return 'level2';
@@ -78,9 +78,6 @@ class Game {
             if (hit === 'race') this.startCutscene(this.gameState === 'PROLOGUE' ? 2 : 1);
             else if (hit === 'level2') this.showPrologue();
             else if (hit === 'replayEnding') this.startCutscene('2_end');
-            else if (hit === 'timeView') this.setTimeView(!this.useTime3D);
-            else if (hit === 'camera') this.toggleCamera();
-            else if (hit === '3d') this.setCamera('3d');
             else if (hit === 'menu') this.returnToMenu();
         });
 
@@ -98,12 +95,8 @@ class Game {
                 }
                 return;
             }
-            if (this.gameState === 'PROLOGUE' && event.key.toLowerCase() === 'v') {
-                this.setTimeView(!this.useTime3D);
-            } else if (this.gameState === 'MENU' && event.key === 'Enter') {
+            if (this.gameState === 'MENU' && event.key === 'Enter') {
                 this.startCutscene(1);
-            } else if (this.gameState === 'MENU' && event.key.toLowerCase() === 'v') {
-                this.toggleCamera();
             } else if (event.key === '2' && (this.gameState === 'MENU' || this.canAdvance())) {
                 this.showPrologue();
             } else if (event.key.toLowerCase() === 'c' && this.canReplayEnding()) {
@@ -369,24 +362,19 @@ class Game {
 
     setCamera(mode) {
         this.gridQueue = null;
-        this.cameraMode = mode === '3d' || mode === 'chase' ? mode : 'top';
+        this.cameraMode = mode === 'chase' ? 'chase' : '3d';
         this.cameraNotice = '';
-        if (this.cameraMode === 'top') {
-            this.asphalt ??= this.ctx.createPattern(makeRoad(this.roadWidth), 'repeat');
-            this.streetRun = null;
-            return;
-        }
         this.chaseView ??= new StreetRun(this);
         this.streetRun = this.chaseView;
-        if (mode !== '3d') return;
+        if (this.cameraMode !== '3d') return;
         if (this.threeView) {
             this.streetRun = this.threeView;
             return;
         }
-        // Keep both Canvas modes independent of WebGL and the optional download.
+        // Keep the Canvas chase fallback silent/automatic if WebGL fails.
         this.cameraNotice = 'LOADING 3D…';
         this.loading3d ??= Promise.all([
-            import('./street-3d.js?v=44'),
+            import('./street-3d.js?v=45'),
             this.chaseView.sky.decode().catch(() => {}) // The procedural sky can stand alone.
         ]);
         this.loading3d.then(([{ Street3D }]) => {
@@ -415,12 +403,6 @@ class Game {
         this.cameraMode = 'chase';
         this.cameraNotice = '3D UNAVAILABLE';
         this.attachChaseView(this.chaseView);
-    }
-
-    toggleCamera() {
-        // A failed attempt at 3D must not trap the selector in chase mode.
-        const next = { top: 'chase', chase: this.cameraNotice ? 'top' : '3d', '3d': 'top' };
-        this.setCamera(next[this.cameraMode]);
     }
 
     onCarExploded(car, reason = "OVERHEAT") {
@@ -2774,7 +2756,7 @@ class Game {
             return;
         }
         if (this.gameState === 'MENU') {
-            drawMenu(this.ctx, this.cameraMode, this.cameraNotice);
+            drawMenu(this.ctx, this.cameraNotice);
             loadCutsceneArt(1);
             this.prepareGrid();
             return;

@@ -5,9 +5,7 @@ art.src = './cutscenes/r1_beat2.webp';
 const raceTop = 605;
 const hintWidth = 168;
 
-export function menuHit(x, y, mode, notice) {
-    if (x >= 940 && x <= 1225 && y >= 34 && y <= 88) return 'camera';
-    if (mode !== '3d' && !notice && x >= 1214 - hintWidth && x <= 1214 && y >= 93 && y <= 126) return '3d';
+export function menuHit(x, y) {
     if (y >= raceTop && y < raceTop + 64) {
         if (x >= 228 && x <= 657) return 'race';
         if (x >= 678 && x <= 1052) return 'level2';
@@ -40,7 +38,7 @@ function key(ctx, key, x, y, width) {
     ctx.restore();
 }
 
-export function drawMenu(ctx, mode, notice) {
+export function drawMenu(ctx, notice) {
     const time = performance.now() / 1000;
     ctx.save();
     ctx.fillStyle = '#040b1b';
@@ -85,28 +83,18 @@ export function drawMenu(ctx, mode, notice) {
     ctx.fillRect(438,66,63,2);
     ctx.fillRect(779,66,63,2);
     ctx.textAlign = 'left';
-    panel(ctx, 940, 34, 285, 54, 11);
-    ctx.fillStyle = '#070f27ed';
-    ctx.fill();
-    ctx.strokeStyle = '#6beaffad';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.fillStyle = '#71eaff';
-    ctx.font = '900 14px Arial';
-    ctx.fillText('LEVEL 1', 962, 66);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'italic 23px Impact, "Arial Black", sans-serif';
-    ctx.fillText({ top: 'TOP VIEW', chase: 'CHASE CAM', '3d': '3D CHASE' }[mode], 1037, 69, 113);
-    key(ctx, 'V', 1169, 47, 32);
-    if (notice || mode !== '3d') {
+    if (notice) {
         ctx.save();
         ctx.textAlign = 'center';
         ctx.font = '900 13px Arial';
-        panel(ctx, 1214 - hintWidth, 93, hintWidth, 33, 7);
-        ctx.fillStyle = notice ? '#070f27ed' : '#62edff';
+        panel(ctx, 1225 - hintWidth, 38, hintWidth, 34, 7);
+        ctx.fillStyle = '#070f27ed';
         ctx.fill();
-        ctx.fillStyle = notice ? '#71eaff' : '#040e25';
-        ctx.fillText(notice || 'TRY 3D CHASE   ›', 1214 - hintWidth / 2, 115);
+        ctx.strokeStyle = '#6beaffad';
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+        ctx.fillStyle = '#71eaff';
+        ctx.fillText(notice, 1225 - hintWidth / 2, 60);
         ctx.restore();
     }
 

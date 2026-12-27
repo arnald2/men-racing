@@ -104,7 +104,6 @@ function prepareArt() {
 }
 
 export function prologueHit(x, y) {
-    if (x >= 958 && x <= 1225 && y >= 34 && y <= 88) return 'timeView';
     if (x >= 55 && x <= 409 && y >= 560 && y <= 622) return 'race';
     if (x >= 55 && x <= 254 && y >= 635 && y <= 680) return 'menu';
     return null;
@@ -161,15 +160,10 @@ export function drawPrologue(ctx, t, use3D, notice) {
     box(ctx, '#5d0c36', 294, 576, 81, 32, 5);
     label(ctx, 'ENTER', 'bold 16px Arial', '#fff', 308, 598);
     label(ctx, 'ESC    BACK TO GARAGE', 'bold 15px Arial', '#cec1e4', 63, 663);
-    box(ctx, '#07091bef', 958, 34, 267, 54, 5);
-    box(ctx, '#d091ff', 958, 34, 4, 54);
-    label(ctx, 'VIEW', '900 14px Arial', '#ddacff', 979, 66);
-    label(ctx, use3D ? '3D CHASE' : 'CLASSIC', 'italic 24px Impact, sans-serif', '#fff', 1037, 69, 111);
-    box(ctx, '#402062', 1170, 46, 32, 30, 4);
-    label(ctx, 'V', '900 16px Arial', '#fff', 1180, 67);
     if (notice) {
-        box(ctx, '#07091bef', 1050, 91, 175, 27, 3);
-        label(ctx, notice, '900 13px Arial', '#efcfff', 1066, 109);
+        box(ctx, '#07091bef', 1050, 38, 175, 29, 3);
+        box(ctx, '#d091ff', 1050, 38, 4, 29);
+        label(ctx, notice, '900 13px Arial', '#efcfff', 1066, 57);
     }
     ctx.restore();
 }

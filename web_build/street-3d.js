@@ -1,7 +1,7 @@
 import * as THREE from './vendor/three/three.module.min.js';
-import { drawStreetHUD } from './street-run.js?v=44';
+import { drawStreetHUD } from './street-run.js?v=45';
 import { drawSurge } from './surge.js?v=42';
-import { driverTag } from './time-art.js?v=44';
+import { driverTag } from './time-art.js?v=45';
 import { glow, haloSprite } from './lighting.js?v=10';
 import { CAR_TYPES, clamp } from './utils.js?v=7';
 import { RaceView } from './three/race-view.js';
