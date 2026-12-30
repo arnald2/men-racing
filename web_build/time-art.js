@@ -2,15 +2,15 @@
 import { glow } from './lighting.js?v=10';
 import { drawSurge } from './surge.js?v=42';
 import { clamp, CAR_TYPES } from './utils.js?v=7';
-import { PIXELS_PER_METER, ERAS, PORTALS, EXIT_PHASE, RUN_METERS, DRAG_CAR_WIDTH, NOS_READY, eraAt, yearsAgo } from './time-course.js?v=30';
-import { makeTerrain, drawCourse, ROAD_SCALE, screenX, drawSlipstream } from './warp-road.js?v=37';
+import { PIXELS_PER_METER, ERAS, PORTALS, EXIT_PHASE, RUN_METERS, DRAG_CAR_WIDTH, NOS_READY, eraAt, yearsAgo } from './time-course.js?v=46';
+import { makeTerrain, drawCourse, ROAD_SCALE, screenX, drawSlipstream } from './warp-road.js?v=46';
 import { scaleAt } from './street-camera.js?v=25';
 import { pavement, drawPavement } from './street-surfaces.js?v=44';
 import { drawCanalBackdrop, GATEWAY, LAMP_SPACING } from './okeechobee.js';
-import { drawLandscape } from './era-motion.js?v=37';
+import { drawLandscape } from './era-motion.js?v=46';
 import { drawTunnel, warmTunnel } from './wormhole.js?v=42';
 import { portalRadius, TUNNEL_PACE } from './tunnel-motion.js';
-import { prepareWreckage } from './wreckage.js?v=30';
+import { prepareWreckage } from './wreckage.js?v=46';
 
 const TAU = Math.PI * 2;
 const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -68,7 +68,8 @@ function noise(n) {
 }
 
 export function loadTimeArt() {
-    for (const art of ['okeechobee-night', 'hialeah-gateway', 'obstacles', 'terrain', 'kingdom', 'gallop', 'valley', 'pursuit', 'genesis']) {
+    for (const art of ['okeechobee-night', 'hialeah-gateway', 'obstacles', 'terrain', 'kingdom', 'gallop',
+        'valley', 'pursuit', 'triceratops', 'sauropod', 'genesis']) {
         if (artwork[art]) continue;
         const img = new Image();
         img.decoding = 'async';
@@ -151,7 +152,7 @@ export function drawPrologue(ctx, t, use3D, notice) {
     line(ctx, '#cfa7ff66', 1, 62, 401, 393, 401);
     label(ctx, 'SHIFT    TRY THE NOS', '900 16px Arial', '#f3ebff', 62, 436);
     label(ctx, '←  →    Steer. The gas is automatic.', 'bold 18px Arial', '#fff', 62, 475);
-    label(ctx, 'Dodge the hazards in red brackets.', 'bold 17px Arial', '#64f4ff', 62, 506);
+    label(ctx, 'Dodge carts, crossing dinos and stars.', 'bold 17px Arial', '#64f4ff', 62, 506);
     ctx.beginPath();
     ctx.moveTo(66, 560); ctx.lineTo(409, 560); ctx.lineTo(398, 622); ctx.lineTo(55, 622);
     ctx.fillStyle = '#da165e';
@@ -581,7 +582,8 @@ function drawReaction(ctx, m) {
 }
 
 function drawLoss(ctx, flight) {
-    const wreck = { rock: 'METEORITE', carriage: 'SCORCHED CARRIAGE', star: 'NEWBORN STAR' }[flight.hit];
+    const wreck = { rex: 'T. REX', triceratops: 'TRICERATOPS', sauropod: 'SAUROPOD',
+        carriage: flight.burning ? 'BURNING CARRIAGE' : 'CARRIAGE', star: 'NEWBORN STAR' }[flight.species || flight.hit];
     box(ctx, '#040420bb', 0, 0, 1280, 720);
     box(ctx, '#060a1deb', 335, 213, 610, 290, 12);
     box(ctx, '#ff2668', 335, 213, 610, 5);
@@ -701,6 +703,19 @@ export class TimeRun {
             }
         }
         box(ctx, g.vignette, 0, 0, 1280, 720);
+        if (car.hasExploded && car.flight.hit !== 'star') {
+            // The blast starts at the car, underneath the flying driver.
+            const age = g.driverSplat?.t ?? Infinity;
+            if (age < .65 && !reduce?.matches && fireball) {
+                const p = age / .65;
+                const r = 62 + 215 * Math.sqrt(p);
+                ctx.save();
+                ctx.globalAlpha = 1 - p*p;
+                ctx.drawImage(fireball, x-r, 535-r-90*p, r*2, r*2);
+                glow(ctx, x, 535-90*p, r, r*.8, '#ff9427', 1-p);
+                ctx.restore();
+            }
+        }
         if (view && !car.hasExploded) {
             view.drawCar(ctx);
             ctx.save();

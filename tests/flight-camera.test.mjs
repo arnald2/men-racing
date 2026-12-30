@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    createCourse, DRAG_CAR_WIDTH, HAZARD_HALF_WIDTH, laneOffset, PORTALS,
+    createCourse, DRAG_CAR_WIDTH, hazardAt, laneOffset, PORTALS,
     previewHazard, SIGHT_DISTANCE, visibleHazard
 } from '../web_build/time-course.js';
 import {
@@ -15,7 +15,7 @@ test('Alien NOS brackets match both edges of each collision at the front bumper'
     for (const obj of createCourse().hazards) {
         const { ground, r } = hazardPose(camera, obj, obj.meters);
         for (const side of [-1, 1]) {
-            const safeCenter = laneOffset(obj.lane) + side * (HAZARD_HALF_WIDTH + DRAG_CAR_WIDTH / 2);
+            const safeCenter = laneOffset(obj.lane) + side * (obj.halfWidth + DRAG_CAR_WIDTH / 2);
             const nearEdge = flightX(safeCenter) - side * flightX(DRAG_CAR_WIDTH / 2);
             close(ground.x + side * r, project(camera, nearEdge, 0, 0).x);
         }
@@ -26,7 +26,7 @@ test('The perspective halves a hazard at 40 m and leaves all lanes on screen', (
     const camera = flightCamera();
     for (const obj of createCourse().hazards) {
         const at = gap => hazardPose(camera, obj, obj.meters - gap);
-        close(at(40).r * 2, at(0).r);
+        close(at(40 / (1 - obj.pace)).r * 2, at(0).r);
         for (const gap of [0, 40, SIGHT_DISTANCE]) {
             const { ground, r } = at(gap);
             assert.ok(ground.x - r > 0 && ground.x + r < 1280);
@@ -37,6 +37,21 @@ test('The perspective halves a hazard at 40 m and leaves all lanes on screen', (
         const x = flightX(laneOffset(lane) + Math.sign(lane - 1.5) * DRAG_CAR_WIDTH / 2);
         const rear = project(camera, x, 0, carDepth);
         assert.ok(rear.x > 0 && rear.x < 1280 && rear.y < 720);
+    }
+});
+
+test('Markers follow the live edges of drifting carts and crossing animals', () => {
+    const camera = flightCamera();
+    for (const obj of createCourse().hazards) {
+        for (let m = obj.meters - SIGHT_DISTANCE; m <= obj.meters; m += 4) {
+            const { x, gap } = hazardAt(obj, m);
+            const pose = hazardPose(camera, obj, m);
+            close(pose.gap, gap);
+            for (const side of [-1, 1]) {
+                const atEdge = project(camera, flightX(x + side * obj.halfWidth), 0, pose.z);
+                close(atEdge.x, pose.ground.x + side * pose.r);
+            }
+        }
     }
 });
 

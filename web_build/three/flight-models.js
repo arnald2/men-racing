@@ -1,6 +1,6 @@
 import * as THREE from '../vendor/three/three.module.min.js';
 import { Batch, noise } from './geometry.js';
-import { hazardRadius } from './flight-camera.js';
+import { hazardRadius } from './flight-camera.js?v=46';
 
 const TAU = Math.PI*2;
 const sides = [-1,1];
@@ -61,12 +61,12 @@ export function booster() {
 }
 
 function coach(parent) {
-    const b=new Batch();
+    const b=new Batch(), panels=new Batch();
     const gold=0xffba43, trim=0x4a1b15;
-    b.box(0,2.48,0,4.08,2.55,2.4,0x771428);
-    b.box(0,2.52,1.24,3.74,1.99,.13,0x310e28);
+    panels.box(0,2.48,0,4.08,2.55,2.4,0x999999);
+    panels.box(0,2.52,1.24,3.74,1.99,.13,0x62627a);
     b.box(0,3.83,0,4.5,.27,2.69,trim);
-    b.box(0,4.04,0,4.03,.21,2.46,0x9b3240);
+    panels.box(0,4.04,0,4.03,.21,2.46,0xcccccc);
     b.box(0,4.23,0,3.28,.23,2.24,trim);
     for (const y of [1.29,1.52,3.54,3.74,4.16]) b.box(0,y,0,4.32,.086,2.72,gold);
     for (const d of sides) {
@@ -76,45 +76,41 @@ function coach(parent) {
         b.box(1.478*d,2.72,1.385,.72,.09,.077,trim);
         b.box(2.21*d,3.07,1.137,.346,.55,.366,0xffed99);
         b.box(2.21*d,3.41,1.137,.43,.12,.45,trim);
-        b.triangle([.998*d,3.52,1.425],[0,3.52,1.425],[d*.958,2.05,1.425],0xd8203c);
-        b.triangle([.739*d,3.52,1.43],[0,3.52,1.43],[d*.71,2.426,1.43],0xff4d24);
-        for(const z of [-1.18,1.22]) {
-            const x=1.61*d;
-            solid(parent,new THREE.TorusGeometry(.916,.109,6,24),0x351d22,x,1,z);
-            solid(parent,new THREE.TorusGeometry(.865,.043,6,24),gold,x,1,z+.109);
-            for(let j=0;j<12;j++) {
-                const a=j*TAU/12;
-                const p=(r,t)=>[x+r*Math.cos(t),1+r*Math.sin(t),z+.061];
-                b.quad(p(.11,a-.22),p(.87,a-.058),p(.87,a+.058),p(.11,a+.22),0xca6d24);
-            }
-            b.box(x,1,z+.08,.275,.275,.27,gold);
-        }
+        panels.triangle([.998*d,3.52,1.425],[0,3.52,1.425],[d*.958,2.05,1.425],0xdcdcdc);
+        panels.triangle([.739*d,3.52,1.43],[0,3.52,1.43],[d*.71,2.426,1.43],0xffffff);
     }
     b.quad([-.53,2.12,1.47],[0,2.69,1.47],[.53,2.12,1.47],[0,1.66,1.47],gold);
-    b.quad([-.329,2.12,1.48],[0,2.46,1.48],[.329,2.12,1.48],[0,1.84,1.48],0xc32936);
-    parent.add(b.mesh());
-}
+    panels.quad([-.329,2.12,1.48],[0,2.46,1.48],[.329,2.12,1.48],[0,1.84,1.48],0xececec);
+    const cabin=b.mesh(), paint=panels.mesh();
+    cabin.add(paint);
+    parent.add(cabin);
 
-// The orange core shows through the gaps between the crust's broken facets.
-function meteor(parent) {
-    const geo = new THREE.IcosahedronGeometry(2.42,1);
-    const rock=geo.getAttribute('position');
-    const center=new THREE.Vector3(), vertex=new THREE.Vector3();
-    const rand=noise(13);
-    for(let i=0;i<rock.count;i+=3) {
-        center.set(0,0,0);
-        for(let j=0;j<3;j++) center.add(vertex.fromBufferAttribute(rock,i+j));
-        center.divideScalar(3);
-        const height=.94+rand()*.155;
-        for(let j=0;j<3;j++) {
-            vertex.fromBufferAttribute(rock,i+j).lerp(center,.043).multiplyScalar(height);
-            rock.setXYZ(i+j,vertex.x,vertex.y,vertex.z);
+    // Axles span the road. Rotate one shared ring-and-spoke mesh about X.
+    const wheel=new Batch(), wheels=[];
+    const rim=(x,a,r)=>[x,r*Math.cos(a),r*Math.sin(a)];
+    for(let j=0;j<24;j++) {
+        const a=j*TAU/24, end=(j+1)*TAU/24;
+        wheel.quad(rim(-.17,a,1),rim(.17,a,1),rim(.17,end,1),rim(-.17,end,1),0x382022);
+        for(const d of sides) {
+            const p=(t,r)=>rim(d*.17,t,r);
+            wheel.quad(p(a,1),p(end,1),p(end,.84),p(a,.84),gold);
+            if(j%2) wheel.quad(p(a-.2,.11),p(a+.2,.11),p(a+.06,.85),p(a-.06,.85),0xca6d24);
         }
     }
-    geo.computeVertexNormals();
-    const crust=solid(parent,geo,0x5e3933,0,2.41,0);
-    crust.material.shininess=4;
-    solid(parent,new THREE.IcosahedronGeometry(2.246,2),0xff5b12,0,2.41,0,true);
+    wheel.box(0,0,0,.54,.39,.39,gold);
+    const template=wheel.mesh();
+    for(const z of [-1.17,1.22]) for(const d of sides) {
+        const rolling=template.clone();
+        rolling.position.set(d*2.18,1,z);
+        wheels.push(rolling);
+        parent.add(rolling);
+    }
+    return (t,obj,travel)=>{
+        for(const wheel of wheels) wheel.rotation.x=-travel;
+        cabin.position.y=t ? Math.abs(Math.sin(travel*.77))*.095 : 0;
+        cabin.rotation.z=t ? Math.sin(travel*.5)*.018 : 0;
+        paint.material.color.setHex(obj.burning ? 0xf43238 : 0x199aff);
+    };
 }
 
 function protostar(parent,map) {
@@ -140,13 +136,13 @@ export function hazard(kind,map) {
     const group=new THREE.Group();
     const body=new THREE.Group();
     group.add(body);
-    const star=kind==='star', rock=kind==='rock';
-    let animate;
-    if(star) animate=protostar(body,map);
-    else if(rock) meteor(body);
-    else coach(body);
-    const fire=new Batch();
-    const rand=noise(29);
+    flare(group,map,0xff132b,0,.26,1.84,hazardRadius*3.25,2.43,.9);
+    if(kind==='star') {
+        group.animate=protostar(body,map);
+        return group;
+    }
+    const roll=coach(body);
+    const fire=new Batch(), rand=noise(29);
     for(let i=0;i<55;i++) {
         const x=(rand()-.5)*4.3, y=rand()*.46;
         const h=.29+rand()*1.24;
@@ -154,16 +150,13 @@ export function hazard(kind,map) {
         fire.triangle([x-.162,y,.01],[x+.125,y,.01],[x+.13,y+h*.76,.01],0xffcf39);
     }
     const flames=fire.mesh();
-    flames.visible=!star;
-    flames.position.set(0,rock ? .15 : 3.86,rock ? 1.88 : .6);
+    flames.position.set(0,3.86,.6);
     group.add(flames);
-    const halo=flare(group,map,0xff360b,0,rock?2:3.8,-1,9,8,.97);
-    halo.visible=!star;
-    flare(group,map,0xff132b,0,.26,1.84,hazardRadius*3.25,2.43,.9);
-    group.animate=(t,lane)=>{
-        animate?.(t);
-        flames.scale.y=.92+.125*Math.sin(21*t+lane);
-        if(rock) body.rotation.y=t*.71+lane;
+    const halo=flare(group,map,0xff360b,0,3.8,-1,9,8,.97);
+    group.animate=(t,obj,travel)=>{
+        roll(t,obj,travel);
+        flames.visible=halo.visible=obj.burning;
+        flames.scale.y=.92+.125*Math.sin(21*t+obj.lane);
     };
     return group;
 }

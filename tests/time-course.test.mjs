@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCourse, dragSpeed, equipRocket, updateRocket, updateTimeRun, racerAt, eraAt, laneOffset, visibleHazard,
     yearsAgo, ERAS, PORTALS, PIXELS_PER_METER, DRAG_CAR_WIDTH, HAZARD_HALF_WIDTH, RUN_METERS,
-    previewHazard, SIGHT_DISTANCE } from '../web_build/time-course.js';
+    previewHazard, SIGHT_DISTANCE, hazardAt } from '../web_build/time-course.js';
 import { nextLateralSpeed, PHYSICS_STEP as dt } from '../web_build/motion.js';
 
 function setup() {
@@ -187,16 +187,60 @@ test('Each crossing has one big obstacle, two clear lanes and time to steer', ()
         assert.ok(PORTALS.every(g => Math.abs(g.at - h.meters) >= 100));
         assert.ok(PORTALS.every(g => h.meters < g.opensAt || h.meters > g.at));
         if (!rows.has(h.meters)) rows.set(h.meters, []);
-        rows.get(h.meters).push(h.lane);
+        rows.get(h.meters).push(h);
     }
     let last = 0;
     for (const [m, lanes] of rows) {
         assert.ok(m - last >= 90);
         assert.equal(lanes.length, 1);
         const exits = [0, 1, 2, 3].filter(i =>
-            Math.abs(laneOffset(i) - laneOffset(lanes[0])) >= HAZARD_HALF_WIDTH + DRAG_CAR_WIDTH / 2);
+            Math.abs(laneOffset(i) - laneOffset(lanes[0].lane)) >= lanes[0].halfWidth + DRAG_CAR_WIDTH / 2);
         assert.equal(exits.length, 2);
         last = m;
+    }
+});
+
+test('Carriages and dinosaurs advance at different speeds while the stars stay put', () => {
+    const { hazards } = createCourse();
+    const carts = hazards.filter(h => h.kind === 'carriage');
+    const dinos = hazards.filter(h => h.kind === 'dinosaur');
+    assert.deepEqual(carts.map(h => h.burning), [false, true, false, true]);
+    assert.deepEqual(new Set(dinos.map(h => h.species)), new Set(['rex', 'triceratops', 'sauropod']));
+    assert.ok(Math.max(...dinos.map(h => h.pace)) < Math.min(...carts.map(h => h.pace)));
+    for (const h of hazards) {
+        const a = hazardAt(h, h.meters - 160);
+        const b = hazardAt(h, h.meters - 60);
+        const moved = 100 + b.gap - a.gap;
+        assert.equal(hazardAt(h, h.meters).x, laneOffset(h.lane));
+        if (h.kind === 'star') {
+            assert.equal(moved, 0);
+            assert.equal(a.x, b.x);
+        } else {
+            assert.ok(moved > 0 && moved < 100);
+            assert.notEqual(a.x, b.x);
+        }
+    }
+});
+
+test('Dinosaurs cross both ways and can clip a car that cuts back too soon', () => {
+    const crossings = createCourse().hazards.filter(h => h.crossing);
+    assert.deepEqual(new Set(crossings.map(h => h.crossing)), new Set([-1, 1]));
+    for (const h of crossings) {
+        const entry = hazardAt(h, h.meters - 215);
+        assert.equal(Math.sign(entry.x), -h.crossing);
+        assert.ok(Math.abs(entry.x) > 170);
+        for (const cutBack of [false, true]) {
+            const car = setup();
+            launch(car);
+            car.flight.meters = h.meters;
+            car.y = car.flight.originY - (h.meters + 8) * PIXELS_PER_METER;
+            const clear = h.halfWidth + car.width / 2 + 2;
+            car.prevX = 640 + laneOffset(h.lane) - h.crossing * clear - car.width / 2;
+            car.x = car.prevX + (cutBack ? 12 * h.crossing : 0);
+            updateTimeRun(car.game);
+            assert.equal(!!car.hasExploded, cutBack);
+            assert.equal(car.flight.species, cutBack ? h.species : undefined);
+        }
     }
 });
 
@@ -243,11 +287,13 @@ test('Crossing any obstructed lane is fatal even when a step skips past the obst
         launch(car);
         car.flight.meters = h.meters - 0.25;
         car.y = car.flight.originY - (h.meters + 1.75) * PIXELS_PER_METER;
-        car.prevX = 640 + laneOffset(h.lane) + HAZARD_HALF_WIDTH - 2;
+        car.prevX = 640 + laneOffset(h.lane) + h.halfWidth - 2;
         car.x = car.prevX + 6;
         updateTimeRun(car.game);
         assert.equal(car.reason, 'CRASH');
         assert.equal(car.flight.hit, h.kind);
+        assert.equal(car.flight.species, h.species);
+        assert.equal(car.flight.burning, h.burning);
         assert.equal(car.game.winner, undefined);
     }
 });
@@ -276,7 +322,7 @@ test('A driver reacting after 250 ms can still finish as the time to dodge shrin
     const rows = [...new Set(car.game.timeCourse.hazards.map(h => h.meters))];
     const route = [2, 1, 0, 2, 1, 2, 3, 1, 2, 1, 2, 3, 1, 2];
     let seen = -1, firstFrame;
-    const windows = {carriage: [], rock: [], star: []};
+    const windows = {carriage: [], dinosaur: [], star: []};
     for (let frame = 0; frame < 1800 && !car.hasFinished; frame++) {
         const i = rows.findIndex(m => m > car.flight.meters);
         const h = car.game.timeCourse.hazards[i];
@@ -294,17 +340,17 @@ test('A driver reacting after 250 ms can still finish as the time to dodge shrin
     }
     assert.equal(car.game.winner, car.game.playerDriver);
     const mean = times => times.reduce((a, b) => a + b, 0) / times.length;
-    assert.ok(mean(windows.carriage) > mean(windows.rock) + .25);
-    assert.ok(mean(windows.rock) > mean(windows.star) + .15);
+    assert.ok(mean(windows.carriage) > mean(windows.dinosaur) + .25);
+    assert.ok(mean(windows.dinosaur) > mean(windows.star) + .15);
     // Leave half a second for the tightest dodge, including the driver's reaction.
     const tightest = Math.min(...windows.star);
     assert.ok(tightest >= .5 && tightest <= .55);
     assert.ok(car.speed * .24 > 1500);
 });
 
-test('The horse and T. rex race on the course and pass through open gaps', () => {
+test('The knight passes through gaps and all dinosaurs are traffic', () => {
     const course = createCourse();
-    assert.deepEqual(PORTALS.map(e => e.hazard), ['carriage', 'rock', 'star']);
+    assert.deepEqual(PORTALS.map(e => e.hazard), ['carriage', 'dinosaur', 'star']);
     for (const era of PORTALS) {
         if (!era.racer) {
             assert.equal(racerAt(course, era, era.at), null);

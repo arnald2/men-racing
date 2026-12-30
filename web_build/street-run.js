@@ -1,16 +1,18 @@
 // W 49th St. All moving objects use the actual traffic and racer positions.
 import { clamp } from './utils.js?v=7';
+import { engineHeat, HEAT_CRITICAL } from './heat.js';
 import { drawSurge } from './surge.js?v=42';
 import { glow, reflect, headlights } from './lighting.js?v=10';
 import { shopsForBlock, marquee } from './roadside.js?v=21';
-import { chaseImage, chaseCar, driverTag } from './time-art.js?v=45';
-import { PIXELS_PER_METER } from './time-course.js?v=30';
+import { chaseImage, chaseCar, driverTag } from './time-art.js?v=46';
+import { PIXELS_PER_METER } from './time-course.js?v=46';
 import { StreetCamera, scaleAt, floorAt, HORIZON, REAR } from './street-camera.js?v=25';
 import { loadShops, drawBlock, pavement, drawPavement } from './street-surfaces.js?v=44';
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const cyan = '#64f6ff', pink = '#ff567d';
 const far = 1230, near = -110;
+const MALL_DEPTH = 61.5 * PIXELS_PER_METER;
 const cells = [
     [52,0,325,418], [443,0,382,418], [832,92,422,289],
     [27,476,367,316], [443,429,375,380], [862,426,376,391],
@@ -320,24 +322,77 @@ function streaks(c,cam,dist) {
     c.restore();
 }
 
+// Hot metal lights the air at both shoulders. Sparks peel outwards and
+// stream behind the car, leaving the road ahead clear.
+export function drawHotFender(c,x,y,side,s,heat,t,still) {
+    const critical = clamp(heat*2-.8,0,1);
+    const pulse = still ? 1 : .92 + .08*Math.sin(t*11);
+    glow(c,x,y+11*s,85*s,143*s,'#ff0e03',heat*.64*pulse);
+    glow(c,x+side*6*s,y+23*s,32*s,101*s,'#ff6109',critical*.39*pulse);
+    if (!critical || still || s<.25) return;
+    c.save();
+    c.translate(x,y);
+    c.scale(side*s,s);
+    c.globalCompositeOperation='lighter';
+    c.lineCap='round';
+    const alpha=c.globalAlpha;
+    for (let i=0;i<16;i++) {
+        const seed=i*29+side*7;
+        const a=(t*(1.6+.21*(i%5))+i*.618+side*.18+1)%1;
+        const dx=54+38*Math.sin(seed), dy=95+70*Math.cos(seed);
+        const px=dx*a+8, py=dy*a-37*Math.sin(a*Math.PI)+(i%4-1.5)*21;
+        c.globalAlpha=alpha*critical*(1-a*a);
+        c.strokeStyle=i%3 ? '#ff6514' : '#ffdb78';
+        c.lineWidth=1.2+i%3*.47;
+        c.beginPath();
+        c.moveTo(px,py);
+        c.lineTo(px+dx*.065,py+(dy-116*Math.cos(a*Math.PI))*.065);
+        c.stroke();
+    }
+    c.restore();
+}
+
+// Bake one incandescent copy per paint colour for the Canvas fallback.
+// Map the sprite's highlights to gold and keep its dark details intact.
+const hotBodies = new Map();
+function hotBody(color) {
+    if (!hotBodies.has(color)) {
+        const c = surface(312,156);
+        c.scale(2,2);
+        chaseCar(c,chaseImage,{color},78,39,0,true);
+        const pixels=c.getImageData(0,0,312,156), rgba=pixels.data;
+        for (let i=0;i<rgba.length;i+=4) {
+            const value=Math.max(rgba[i],rgba[i+1],rgba[i+2])/255;
+            rgba[i]=255*clamp((value-.06)*2.9,0,1);
+            rgba[i+1]=164*value*value;
+            rgba[i+2]=34*value**3;
+        }
+        c.putImageData(pixels,0,0);
+        hotBodies.set(color,c.canvas);
+    }
+    return hotBodies.get(color);
+}
+
 function drawRacer(c, car, pos, t, blocked) {
     const {x,y,s}=pos;
-    const heat = clamp((car.temperature-55)/45,0,1);
-    const shake = reduced.matches ? 0 : heat*(car.isBoosting?4:2);
+    const heat = engineHeat(car);
+    const shake = reduced.matches ? 0 : clamp((car.temperature-55)/45,0,1)*(car.isBoosting?4:2);
     const x0 = x + Math.sin(t*112)*shake*s;
     const y0 = y - 36*s + Math.cos(t*88)*shake*s*.55;
     if (!chaseImage.naturalWidth) {
-        box(c,car.color,x-47*s,y-64*s,94*s,64*s);
+        box(c,heat>=.5?'#ff2908':car.color,x-47*s,y-64*s,94*s,64*s);
     } else {
         chaseCar(c,chaseImage,car,x0,y0,t,false,s);
+        if (heat>0) {
+            c.save();
+            c.globalAlpha*=Math.min(1,heat*1.8);
+            c.drawImage(hotBody(car.color),x0-78*s,y0-39*s,156*s,78*s);
+            c.restore();
+        }
     }
     if (heat>0) {
-        glow(c,x0,y0-17*s,80*s,45*s,'#ff4709',heat*.9);
-        for (let i=0;i<9;i++) {
-            const a=(t*2+i/9)%1;
-            glow(c,x0+Math.sin(i*40+a)*32*s,y0-(22+52*a)*s,
-                (11+11*a)*s,18*s,'#ffac69',heat*.44*(1-a));
-        }
+        glow(c,x0,y0+34*s,113*s,36*s,'#ff1a04',heat*.88);
+        for (const d of [-1,1]) drawHotFender(c,x0+d*44*s,y0-9*s,d,.78*s,heat,t,reduced.matches);
     }
     if (blocked) {
         c.textAlign='center';
@@ -362,7 +417,7 @@ function panel(c,car,name,x,color) {
     text(c,'MPH',x+122,104,'italic 900 16px Arial','#d6dae9');
     text(c,'TEMP',x+18,128,'bold 12px Arial','#e1ddf9');
     box(c,'#494766',x+62,119,122,9);
-    box(c,car.temperature>75 ? '#ff3446' : '#ffb653',x+62,119,122*car.temperature/100,9);
+    box(c,car.temperature>=HEAT_CRITICAL ? '#ff3446' : '#ffb653',x+62,119,122*car.temperature/100,9);
 }
 
 export function drawStreetHUD(c,g) {
@@ -399,6 +454,8 @@ export class StreetRun {
         this.atlas = new Image();
         this.sky.onload = () => { this.tile = pavement(this.sky); };
         this.sky.src = new URL('./street/w49.webp', import.meta.url);
+        this.mall = new Image();
+        this.mall.src = new URL('./street/westland.webp', import.meta.url);
         this.atlas.src = new URL('./street/traffic.webp', import.meta.url);
         this.lamp = lampSprite();
         this.signs = new Map();
@@ -420,6 +477,7 @@ export class StreetRun {
     buildScenery() {
         const g = this.game;
         this.objects = [];
+        const mallStart = g.sideStreets.find(st => st.name === 'W 16TH AVE')?.y;
         this.openings = [...g.sideStreets, {y:g.overpassY,h:g.overpassHeight}]
             .sort((a,b)=>b.y-a.y);
         const add = (kind, y, offset=0, item=null) => this.objects.push({kind,y,offset,item});
@@ -429,12 +487,17 @@ export class StreetRun {
             for (let i=0; i<=80; i++) {
                 const y = g.startY - 128 - 165*i + side*15;
                 if (!clear(y)) continue;
+                if (side < 0 && y < mallStart && y > mallStart - MALL_DEPTH) continue;
                 if (i%2===0) add('lamp',y,side*194);
                 if ((i+side)%3===0 && clear(y-88)) add('palm',y-88,side*202,i%2);
             }
             const streets = [null,...g.sideStreets];
             streets.forEach((st,i) => {
                 const start = st ? st.y : g.startY;
+                if (side < 0 && st?.name === 'W 16TH AVE') {
+                    add('mall', start - MALL_DEPTH, -334);
+                    return;
+                }
                 const shops = shopsForBlock(side<0?'left':'right',i,st?.name);
                 shops.forEach((shop,j) => {
                     let y = start - (st ? 370 : 48) - j*615 - (side<0 ? 0 : 82);
@@ -505,6 +568,9 @@ export class StreetRun {
                     c.drawImage(this.lamp,-177,-486);
                     glow(c,-85,0,151,46,'#ff934f',.23);
                     reflect(c,-92,0,88,193,'amber',.46);
+                } else if (kind==='mall' && this.mall.naturalWidth) {
+                    c.drawImage(this.mall,-330,-330,660,330);
+                    glow(c,0,0,330,41,'#ffab3e',.36);
                 } else if (kind==='sign') {
                     shadow(c,0,0,78,7);
                     c.drawImage(item,-75,-246,150,246);
@@ -536,12 +602,25 @@ export class StreetRun {
             box(c,'#202239',0,HORIZON,1280,720-HORIZON);
         }
         road(c,cam,this.tile,dist,g);
-        const gaps = [];
+        const gaps = [], leftGaps = [];
         for (const st of this.openings) {
             const end = rear - st.y + 12;
-            if (end > near && end - st.h < far) gaps.push({start:end-st.h-24,end});
+            const start = end - st.h - 24;
+            if (start >= far) continue;
+            if (end > near) gaps.push({start,end});
+            if (st.name === 'W 16TH AVE' && this.mall.naturalWidth) {
+                // Open the left storefronts onto the mall parking lot.
+                const door = end - 12 + MALL_DEPTH;
+                if (door < near) continue;
+                leftGaps.push({start,end:door});
+                stripe(c,cam,-1700,-210,end,door,'#302639');
+                for (let z=end+50; z<door-130; z+=78) {
+                    stripe(c,cam,-502,-340,z,z+3,'#fbc899aa');
+                }
+            } else if (end > near) leftGaps.push({start,end});
         }
-        for (const side of [-1,1]) drawBlock(c,side,cam.width,cam.shift,dist,gaps);
+        drawBlock(c,-1,cam.width,cam.shift,dist,leftGaps);
+        drawBlock(c,1,cam.width,cam.shift,dist,gaps);
         overhead(c,cam,g,this.atlas);
         headlights(c,player.x,player.y-41,.35);
         this.drawObjects(c,rear,t);

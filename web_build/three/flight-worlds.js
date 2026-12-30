@@ -1,9 +1,9 @@
 import * as THREE from '../vendor/three/three.module.min.js';
 import { Batch, noise, paintTexture, sign } from './geometry.js';
-import { banner, palm, stripes } from './boulevard.js?v=44';
+import { banner, palm, stripes } from './boulevard.js?v=46';
 import { GATEWAY, LAMP_SPACING } from '../okeechobee.js';
-import { flare } from './flight-models.js';
-import { flightZ } from './flight-camera.js';
+import { flare } from './flight-models.js?v=46';
+import { flightZ } from './flight-camera.js?v=46';
 
 const sides=[-1,1];
 // The verge shares one repeating detail map for leaves, the shaded hedge

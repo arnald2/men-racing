@@ -7,10 +7,21 @@ export const ERAS = [
     { at: 0, name: 'OKEECHOBEE RD', color: '#4eeaff' },
     { opensAt: 0, at: 320, coast: 248, thrust: 200,
         name: 'MEDIEVAL FOREST', color: '#65ffc7', art: 'kingdom', hazard: 'carriage', racer: 'gallop',
-        rows: [[132, .5, 3], [266, 2.5, 1], [398, 1.5, 0], [528, .5, 2]] },
+        rows: [
+            [132, .5,  { riderLane: 3, pace: .30, from: 1.4, burning: false }],
+            [266, 2.5, { riderLane: 1, pace: .23, from: 1.7, burning: true }],
+            [398, 1.5, { riderLane: 0, pace: .32, from: 2.4, burning: false }],
+            [528, .5,  { riderLane: 2, pace: .25, from: 1.2, burning: true }]
+        ] },
     { opensAt: 873, at: 1320, coast: 372, thrust: 370,
-        name: 'CRETACEOUS', color: '#ff9949', art: 'valley', hazard: 'rock', racer: 'pursuit',
-        rows: [[143, 2.5, 1], [268, .5, 2], [393, 1.5, 3], [517, 2.5, 1], [640, .5, 2]] },
+        name: 'CRETACEOUS', color: '#ff9949', art: 'valley', hazard: 'dinosaur',
+        rows: [
+            [143, 2.5, { species: 'rex', pace: .12, from: 1.95 }],
+            [268, .5,  { species: 'triceratops', pace: .07, crossing: -1, halfWidth: 70 }],
+            [393, 1.5, { species: 'rex', pace: .14, from: 1.05 }],
+            [517, 2.5, { species: 'sauropod', pace: .05, crossing: 1, halfWidth: 73 }],
+            [640, .5,  { species: 'rex', pace: .11, from: 1.15 }]
+        ] },
     { opensAt: 1972, at: 2520, coast: 460, thrust: 425,
         name: 'THE BIG BANG', color: '#efacff', art: 'genesis', hazard: 'star',
         rows: [[140, 2.5], [265, .5], [390, 1.5], [515, 2.5], [640, .5]] }
@@ -45,25 +56,25 @@ export function yearsAgo(m) {
 
 export function createCourse() {
     const hazards = [];
-    const routes = { gallop: [], pursuit: [] };
-    // A single wide object straddles two adjacent lanes. Give the local
-    // racer an open lane at each crossing. The animal is safe to pass.
+    const routes = { gallop: [] };
+    // Each row fixes the overtaking point. Keep the knight in an open lane.
     for (const era of PORTALS) {
-        for (const [offset, lane, passingLane] of era.rows) {
+        for (const [offset, lane, traffic] of era.rows) {
             const meters = era.at + offset;
-            if (era.racer) routes[era.racer].push({ meters, x: laneOffset(passingLane) });
-            hazards.push({ kind: era.hazard, lane, meters });
+            if (era.racer) routes[era.racer].push({ meters, x: laneOffset(traffic.riderLane) });
+            hazards.push({ kind: era.hazard, lane, meters, halfWidth: HAZARD_HALF_WIDTH, pace: 0, ...traffic });
         }
     }
     return { hazards, routes, entryLanes: {} };
 }
 
-// Only the nearest object is an immediate threat. A second, much smaller
-// silhouette follows it from the horizon, including through a tunnel exit.
+// Use the distance until we catch the traffic for preview timing. This keeps
+// the same reaction windows even when two vehicles have different speeds.
 export const SIGHT_DISTANCE = 260;
+const PASS_DISTANCE = 9;
 export function visibleHazard(course, era, meters) {
     return course.hazards.find(obj => obj.kind === era.hazard &&
-        obj.meters > meters - 9 && obj.meters <= meters + SIGHT_DISTANCE);
+        obj.meters > meters - PASS_DISTANCE && obj.meters <= meters + SIGHT_DISTANCE);
 }
 
 export function previewHazard(course, current, meters) {
@@ -75,6 +86,23 @@ export function previewHazard(course, current, meters) {
 function smooth(t) {
     t = Math.max(0, Math.min(1, t));
     return t * t * (3 - 2 * t);
+}
+
+// Thrust is automatic, so distance is a shared clock for both cameras and
+// physics. Pace is the fraction of forward travel covered by the other body.
+export function hazardAt(obj, meters) {
+    const remaining = obj.meters - meters;
+    const gap = remaining * (1 - obj.pace);
+    let x = laneOffset(obj.lane);
+    if (obj.crossing) {
+        // Walk in from the shoulder, moving through the pass instead of
+        // stopping on the lane line. Ease off as the driver gets close.
+        const u = Math.min(1, remaining / 215);
+        x -= obj.crossing * 270 * (.4 * u + .6 * smooth(u));
+    } else if (obj.from !== undefined) {
+        x += (obj.from - obj.lane) * LANE_WIDTH * smooth((remaining - 18) / 144);
+    }
+    return { gap, x, travel: meters * obj.pace };
 }
 
 // The local racer starts alongside, pulls ahead, then loses ground to the
@@ -94,7 +122,7 @@ export function racerAt(course, era, meters) {
         x = a.x + (b.x - a.x) * turn;
         if (distance < b.meters) break;
     }
-    const entry = laneOffset(course.entryLanes[era.racer] ?? (era.racer === 'gallop' ? 3 : 0));
+    const entry = laneOffset(course.entryLanes[era.racer] ?? 3);
     x = entry + (x - entry) * smooth((start - 32) / 80);
     return { x, lead, distance, name: era.racer };
 }
@@ -179,6 +207,7 @@ export function updateTimeRun(game) {
     if (!f.locked || car.hasExploded || car.hasFinished) return;
     const previous = f.meters;
     f.meters = (f.originY - car.y) / PIXELS_PER_METER;
+    if (f.meters <= previous) return;
     // The driver can change lanes inside the tunnel. Choose the racer's
     // side when the exit opens, then stick with it as the road comes closer.
     for (const era of PORTALS) {
@@ -193,15 +222,23 @@ export function updateTimeRun(game) {
         game.car2 = null;
         game.aiDriver = null;
     }
-    // Sweep through each obstacle row at the front bumper. Interpolate lateral
-    // position at the crossing even on a frame with multiple physics updates.
+    // Sweep relative lateral positions while the car passes each moving
+    // body. A crossing animal can hit the side after the nose clears it.
     for (const obj of game.timeCourse.hazards) {
-        if (obj.meters <= previous || obj.meters > f.meters) continue;
-        const t = (obj.meters - previous) / (f.meters - previous);
-        const x = car.prevX + (car.x - car.prevX) * t + car.width / 2;
-        const center = game.roadX + game.roadWidth / 2 + laneOffset(obj.lane);
-        if (Math.abs(x - center) < HAZARD_HALF_WIDTH + car.width / 2) {
+        const end = obj.meters + (obj.pace ? PASS_DISTANCE : 0);
+        if (end <= previous || obj.meters > f.meters) continue;
+        const separation = m => {
+            const t = (m - previous) / (f.meters - previous);
+            const x = car.prevX + (car.x - car.prevX) * t + car.width / 2;
+            return x - (game.roadX + game.roadWidth / 2 + hazardAt(obj, m).x);
+        };
+        const a = separation(Math.max(previous, obj.meters));
+        const b = separation(Math.min(f.meters, end));
+        const clearance = obj.halfWidth + car.width / 2;
+        if (Math.min(a, b) < clearance && Math.max(a, b) > -clearance) {
             f.hit = obj.kind;
+            f.species = obj.species;
+            f.burning = obj.burning;
             car.explode('CRASH');
             return;
         }

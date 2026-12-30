@@ -1,5 +1,5 @@
 import { PerspectiveCamera, Vector3 } from '../vendor/three/three.module.min.js';
-import { HAZARD_HALF_WIDTH, PIXELS_PER_METER, laneOffset } from '../time-course.js?v=30';
+import { HAZARD_HALF_WIDTH, PIXELS_PER_METER, hazardAt } from '../time-course.js?v=46';
 
 // Compress only the longitudinal axis. The front bumper is z=0 and a row
 // 40 m away is half as wide as at impact, matching the original dodge timing.
@@ -27,9 +27,9 @@ export function project(camera,x,y,z) {
 }
 
 export function hazardPose(camera,obj,meters) {
-    const gap = obj.meters - meters;
-    const x = flightX(laneOffset(obj.lane)), z = flightZ(gap);
+    const pose = hazardAt(obj, meters);
+    const x = flightX(pose.x), z = flightZ(pose.gap);
     const ground = project(camera,x,0,z);
-    const r = project(camera,x+hazardRadius,0,z).x - ground.x;
-    return { x,z,gap,ground,r };
+    const r = project(camera,x+flightX(obj.halfWidth),0,z).x - ground.x;
+    return { ...pose,x,z,ground,r };
 }

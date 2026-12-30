@@ -1,7 +1,7 @@
 import * as THREE from '../vendor/three/three.module.min.js';
 import { shopsForBlock, marquee } from '../roadside.js?v=21';
 import { Batch, noise, paintTexture, sign } from './geometry.js';
-import { roadZ } from './camera.js';
+import { roadZ } from './camera.js?v=46';
 
 const sides = [-1,1], TAU = Math.PI*2;
 const shopBounds=[0,.252,.424,.581,.76,1];
@@ -298,6 +298,71 @@ function plaza(scene,walls,side,near,far,index,street,random) {
     scene.add(b.mesh(),faces.mesh(walls));
 }
 
+// W 16th to W 18th. Turn the recessed entrance toward approaching cars.
+function westland(scene,near,far,random) {
+    const b=new Batch(), length=near-far, middle=(near+far)/2;
+    const z=near-length*.63, yaw=.48, width=24, height=10.6;
+    const x=-24, dx=width/2*Math.cos(yaw), dz=width/2*Math.sin(yaw);
+    b.box(-23,.07,middle,29,.14,length,0x31283c);
+    b.box(-8.61,.16,middle,.22,.21,length,0xc39b92);
+    b.box(-9.85,.15,middle,2.3,.05,length,0x856a72);
+    for(let k=near-3;k>z+dz;k-=3.6) b.box(-25,.16,k,6,.016,.105,0xffdeb5);
+    // The ochre wings meet the two ends of the angled facade.
+    for(const [face,front,back] of [[x-dx,near-1,z+dz],[x+dx,z-dz,far+1]]) {
+        const mid=(front+back)/2, span=front-back;
+        b.box(face-4,4.7,mid,8,9.4,span,0xe7a841);
+        b.box(face-4,9.45,mid,8.4,.23,span,0xffdf8b);
+        b.box(face,2.74,mid,.12,5.2,span,0x593643);
+        for(let k=front-2.4;k>back+2;k-=4.8) {
+            b.box(face+.15,2.6,k,.16,4.62,4.42,0x163149);
+            b.box(face+.25,4.82,k,.82,.18,4.7,0xffcb7a);
+            b.box(face+.26,2.6,k,.2,4.56,.11,0xeac9a5);
+            b.box(face+.18,5.76,k,.4,1.26,.33,0xb65a39);
+        }
+    }
+    const entrance=new THREE.Group(), shell=new Batch();
+    entrance.position.set(x,.15,z);
+    entrance.rotation.y=yaw;
+    shell.box(0,height/2,-3.1,width,height,6,0xda9333);
+    shell.box(0,height,-3,width+.32,.24,6.48,0xffdf92);
+    shell.box(0,.1,1.44,width,.2,3,0xcba889);
+    shell.fade([-11,.06,3],[11,.06,3],[11,.06,10],[-11,.06,10],0xbf8351,0x332b40);
+    const front=new THREE.TextureLoader().load(new URL('../street/westland.webp',import.meta.url).href);
+    front.colorSpace=THREE.SRGBColorSpace;
+    front.anisotropy=8;
+    entrance.add(sign(front,0,height/2,0,width,height));
+    for(const d of sides) {
+        shell.box(10.7*d,.55,1.2,1.36,1.06,1.1,0xffbf50);
+        shell.box(10.7*d,1.47,1.2,1.76,.93,1.48,0x28613d);
+    }
+    entrance.add(shell.mesh());
+    scene.add(entrance);
+    // A tall curbside sign is legible before the entrance comes into view.
+    const post=near-19;
+    b.box(-12.45,2.66,post,2.1,5.32,1,0xeaca94);
+    b.box(-12.45,6.82,post,6.85,3.96,.72,0xce7631);
+    b.box(-12.45,8.86,post,7.06,.19,.88,0xffeda5);
+    const panel=paintTexture(768,432,(c,w,h)=>{
+        c.fillStyle='#ffcf53';
+        c.fillRect(0,0,w,h);
+        c.textAlign='center';
+        c.font='bold 126px Georgia, serif';
+        for(const [label,y] of [['WESTLAND',173],['MALL',341]]) {
+            c.fillStyle='#60351d';
+            c.fillText(label,w/2,y+9,w-36);
+            c.fillStyle='#006877';
+            c.fillText(label,w/2,y,w-36);
+        }
+        c.fillStyle='#007e88';
+        c.fillRect(0,397,w,35);
+    });
+    scene.add(sign(panel,-12.45,6.82,post+.38,6.63,3.78));
+    for(const [px,k] of [[-16.3,near-3],[-13.3,near-27],[-11.58,far+9]]) {
+        palm(b,px,k,10+random()*2,random);
+    }
+    scene.add(b.mesh());
+}
+
 export function banner(text,finish=false) {
     return paintTexture(1024,176,(c,w,h)=>{
         c.fillStyle=finish?'#0b0b25':'#0a544d';
@@ -382,7 +447,7 @@ export function boulevard(game,scene,flareTexture) {
     const walls=new THREE.MeshBasicMaterial({map:shops,side:THREE.DoubleSide});
     const marks=new Batch(), b=new Batch();
     const finish=roadZ(game,game.finishLineY);
-    let near=14, index=0, street;
+    let near=14, index=0, street, mallNear;
     const bridge={y:game.overpassY,h:game.overpassHeight};
     const gaps=[...game.sideStreets,bridge].sort((a,b)=>b.y-a.y);
     for(const gap of [...gaps,null]) {
@@ -390,7 +455,10 @@ export function boulevard(game,scene,flareTexture) {
         if(near-far>4) {
             const plazaSide=index%2===0 ? -1 : 1;
             for (const side of sides) {
-                if(side===plazaSide && near-far>35) plaza(scene,walls,side,near,far,index,street,rand);
+                if(side<0 && street==='W 16TH AVE') {
+                    mallNear=near;
+                    westland(scene,near,far,rand);
+                } else if(side===plazaSide && near-far>35) plaza(scene,walls,side,near,far,index,street,rand);
                 else block(scene,walls,side,near,far,index,street,signs,rand,index%3!==2);
             }
         }
@@ -406,6 +474,8 @@ export function boulevard(game,scene,flareTexture) {
     for(let z=8;z>finish-132;z-=16) {
         if(gaps.some(g=>z<roadZ(game,g.y+g.h)+.6&&z>roadZ(game,g.y)-.6)) continue;
         for(const s of sides) {
+            // Keep the mall sign and entrance visible across the parking lot.
+            if(s<0 && z<mallNear && z>mallNear-53) continue;
             lamp(b,s,z);
             flares.push([s*6.98,6.59,z+.32,0xff913b,5.1]);
         }

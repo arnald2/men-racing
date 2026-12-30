@@ -1,6 +1,6 @@
 import * as THREE from '../vendor/three/three.module.min.js';
 import { Batch, paintTexture, sign } from './geometry.js';
-import { coupeBody, coupePipes } from './coupe.js?v=41';
+import { coupeBody, coupePipes, heatedPaint } from './coupe.js?v=47';
 
 const black = 0x080818, rubber = 0x121120, silver = 0xb6c9ee;
 const sides = [-1,1];
@@ -32,7 +32,7 @@ export function groundShadow(map,width=3.74,length=6.44) {
 // lamp highlights are evaluated in world space, even when the car turns.
 function lacquer(bridge) {
     return new THREE.ShaderMaterial({
-        uniforms:{bridge},
+        uniforms:{bridge,engineHeat:{value:0}},
         side:THREE.DoubleSide, vertexColors:true,
         vertexShader:`
             varying vec3 paint, p, n, body;
@@ -45,6 +45,7 @@ function lacquer(bridge) {
             }`,
         fragmentShader:`
             uniform vec2 bridge;
+            ${heatedPaint}
             varying vec3 paint, p, n, body;
             void main(){
                 vec3 v=normalize(cameraPosition-p);
@@ -63,6 +64,7 @@ function lacquer(bridge) {
                 if(glass) c=c*.38+vec3(.01,.013,.05)*smoothstep(.9,1.44,body.y);
                 float tunnel=smoothstep(bridge.x-2.,bridge.x+1.,p.z)*(1.-smoothstep(bridge.y-1.,bridge.y+2.,p.z));
                 c*=1.-tunnel*.48;
+                c=heatBody(c,paint,N,body.y,glass?1.:0.,fres);
                 gl_FragColor=vec4(mix(c,vec3(.34,.084,.204),smoothstep(30.,128.,distance(cameraPosition,p))),1.);
                 #include <colorspace_fragment>
             }`
@@ -293,7 +295,8 @@ export function vehicle(bridge,color,model=-1,body='sedan') {
         if (truck) parts.box(0,1.03,1,1.71,.06,1.58,black);
         if (tall) parts.panel(0,1.38,1.951,1.49,.609,0x141b2c);
     }
-    group.add(parts.mesh(),paint.mesh(lacquer(bridge)),...wheelsToSpin);
+    group.body=paint.mesh(lacquer(bridge));
+    group.add(parts.mesh(),group.body,...wheelsToSpin);
     group.spin = phase => {
         for (const rim of wheelsToSpin) rim.rotation.x=-phase;
     };

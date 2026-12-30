@@ -2,17 +2,17 @@ import * as THREE from './vendor/three/three.module.min.js';
 import { CAR_TYPES, clamp } from './utils.js?v=7';
 import { glow, haloSprite } from './lighting.js?v=10';
 import { ERAS, DRAG_CAR_WIDTH, PIXELS_PER_METER, SIGHT_DISTANCE,
-    visibleHazard, previewHazard, racerAt } from './time-course.js?v=30';
-import { dangerBrackets } from './warp-road.js?v=37';
+    visibleHazard, previewHazard, racerAt } from './time-course.js?v=46';
+import { dangerBrackets, dinosaurFrame, DINOSAURS } from './warp-road.js?v=46';
 import { portalRadius } from './tunnel-motion.js';
-import { vehicle, shadowTexture, groundShadow } from './three/cars.js?v=42';
+import { vehicle, shadowTexture, groundShadow } from './three/cars.js?v=47';
 import { RaceView } from './three/race-view.js';
-import { loadCoupe, loadBooster, boosterBody } from './three/coupe.js?v=41';
+import { loadCoupe, loadBooster, boosterBody } from './three/coupe.js?v=47';
 import { Asphalt } from './three/asphalt.js?v=44';
-import { booster, hazard } from './three/flight-models.js';
-import { timeRoad, canal } from './three/flight-worlds.js?v=44';
-import { TimeTunnel } from './three/time-tunnel.js?v=42';
-import { HORIZON, flightCamera, flightX, flightZ, carDepth, project, hazardPose } from './three/flight-camera.js';
+import { booster, hazard } from './three/flight-models.js?v=46';
+import { timeRoad, canal } from './three/flight-worlds.js?v=46';
+import { TimeTunnel } from './three/time-tunnel.js?v=46';
+import { HORIZON, flightCamera, flightX, flightZ, carDepth, project, hazardPose } from './three/flight-camera.js?v=46';
 
 const center = car => flightX(car.x+car.width/2-640);
 const local = new THREE.Vector3();
@@ -42,11 +42,25 @@ function setLights(scene) {
     scene.add(key,rim);
 }
 
-function racerSheet(img) {
-    const map=textureFrom(img);
+function racerSheet(map) {
     map.repeat.set(.5,1/3);
     const material=new THREE.MeshBasicMaterial({map,transparent:true,depthWrite:false});
     return new THREE.Mesh(new THREE.PlaneGeometry(1,1),material);
+}
+
+function dinosaur(map,shadow) {
+    const group=new THREE.Group(), animal=racerSheet(map), shade=groundShadow(shadow,1,1);
+    group.add(shade,animal);
+    group.animate=(t,obj)=>{
+        const frame=dinosaurFrame(obj,t);
+        const w=flightX(frame.width), h=flightX(frame.height);
+        animal.visible=!!map.image.naturalWidth;
+        map.offset.set(frame.col/2,(2-frame.row)/3);
+        animal.scale.set(w*(obj.crossing || 1),h,1);
+        animal.position.y=h*(frame.foot-.5);
+        shade.scale.set(w*.91,3.4,1);
+    };
+    return group;
 }
 
 export class Time3D extends RaceView {
@@ -92,14 +106,17 @@ export class Time3D extends RaceView {
 
         this.roads=ERAS.slice(1).map((era,i)=>timeRoad(i+1,terrain,map));
         this.course.add(...this.roads);
-        this.locals={gallop:racerSheet(art.gallop),pursuit:racerSheet(art.pursuit)};
+        this.knight=racerSheet(textureFrom(art.gallop));
         this.racerShadow=groundShadow(shadow,3.5,5.6);
-        this.course.add(...Object.values(this.locals),this.racerShadow);
-        this.obstacles=ERAS.slice(1).map(era=>{
-            const pair=[hazard(era.hazard,map),hazard(era.hazard,map)];
-            this.course.add(...pair);
-            return pair;
-        });
+        this.course.add(this.knight,this.racerShadow);
+        // The current threat and preview share a walk cycle per species.
+        const sheets=Object.entries(DINOSAURS).map(([id,sheet])=>[id,textureFrom(art[sheet.art])]);
+        this.obstacles=[0,1].map(()=>({
+            carriage:hazard('carriage',map),star:hazard('star',map),
+            ...Object.fromEntries(sheets.map(([id,texture])=>[id,dinosaur(texture,shadow)]))
+        }));
+        this.actors=this.obstacles.flatMap(slot=>Object.values(slot));
+        this.course.add(...this.actors);
         this.tubeFrame=new THREE.WebGLRenderTarget(960,540);
         this.mask=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
             depthTest:false, depthWrite:false,
@@ -193,14 +210,14 @@ export class Time3D extends RaceView {
 
     placeRacer(era,m,t) {
         this.racerShadow.visible=false;
-        for(const mesh of Object.values(this.locals)) mesh.visible=false;
+        this.knight.visible=false;
         const racer=racerAt(this.game.timeCourse,era,m);
         if(!racer) return;
-        const mesh=this.locals[racer.name], {map}=mesh.material;
+        const mesh=this.knight, {map}=mesh.material;
         const lead=racer.lead+Math.max(0,era.at-m);
         if(!map.image.naturalWidth || lead<=-25) return;
-        const dino=racer.name==='pursuit', size=dino?5.39:4.51;
-        const frame=Math.floor(t*(dino?13:16))%6;
+        const size=4.51;
+        const frame=Math.floor(t*16)%6;
         map.offset.set(frame%2/2,(2-Math.floor(frame/2))/3);
         mesh.visible=true;
         mesh.material.opacity=clamp((lead+25)/7,0,1);
@@ -217,17 +234,17 @@ export class Time3D extends RaceView {
         this.roads.forEach((road,i)=>road.visible=i===stage-1);
         this.roads[stage-1].update(m,center(this.game.car1));
         this.placeRacer(era,m,t);
-        for(const pair of this.obstacles) for(const mesh of pair) mesh.visible=false;
+        for(const mesh of this.actors) mesh.visible=false;
         const current=visibleHazard(course,era,m);
         const next=previewHazard(course,current,m);
         for(const obj of [next,current]) {
             if(!obj) continue;
             const pose=hazardPose(this.camera,obj,m);
-            const mesh=this.obstacles[stage-1][obj===current?0:1];
+            const mesh=this.obstacles[obj===current?0:1][obj.species || obj.kind];
             mesh.visible=true;
             mesh.position.set(pose.x,0,pose.z);
-            mesh.animate(t,obj.lane);
-            if(pose.gap>=0) this.markers.push({...pose,preview:obj===next});
+            mesh.animate(t,obj,pose.travel);
+            if(pose.gap>=0 || obj.pace) this.markers.push({...pose,obj,remaining:obj.meters-m,preview:obj===next});
         }
         this.renderer.render(this.course,this.camera);
     }
@@ -267,9 +284,9 @@ export class Time3D extends RaceView {
         renderer.render(this.cockpit,this.camera);
         renderer.autoClear=true;
         ctx.save();
-        for(const {ground,r,gap,preview} of this.markers) {
-            ctx.globalAlpha=preview ? clamp((SIGHT_DISTANCE-gap)/18,0,1) : 1;
-            dangerBrackets(ctx,ground.x,ground.y,r,preview);
+        for(const {ground,r,remaining,preview,obj} of this.markers) {
+            ctx.globalAlpha=preview ? clamp((SIGHT_DISTANCE-remaining)/18,0,1) : 1;
+            dangerBrackets(ctx,ground.x,ground.y,r,preview,obj);
         }
         ctx.restore();
         for(const side of [-1,1]) {

@@ -1,6 +1,6 @@
 import { glow } from './lighting.js?v=10';
 import { drawDisaster } from './era-skies.js?v=30';
-import { drawTerrain, scaleAt, screenX, screenY } from './warp-road.js?v=37';
+import { drawTerrain, scaleAt, screenX, screenY } from './warp-road.js?v=46';
 
 const TAU = Math.PI * 2;
 

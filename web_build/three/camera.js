@@ -1,5 +1,5 @@
 import { PerspectiveCamera, Vector3, MathUtils } from '../vendor/three/three.module.min.js';
-import { PIXELS_PER_METER as PPM } from '../time-course.js?v=30';
+import { PIXELS_PER_METER as PPM } from '../time-course.js?v=46';
 
 export const roadX = x => (x - 640) / PPM;
 export const roadZ = (game, y) => (y - game.startY) / PPM;

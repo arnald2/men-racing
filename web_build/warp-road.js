@@ -1,8 +1,8 @@
 // All three eras share a vanishing point and front bumper (z = 0).
 import { glow } from './lighting.js?v=10';
-import { drawWreckage } from './wreckage.js?v=30';
+import { drawWreckage } from './wreckage.js?v=46';
 import { clamp } from './utils.js?v=7';
-import { HAZARD_HALF_WIDTH, laneOffset, racerAt, visibleHazard, previewHazard, SIGHT_DISTANCE } from './time-course.js?v=30';
+import { HAZARD_HALF_WIDTH, hazardAt, racerAt, visibleHazard, previewHazard, SIGHT_DISTANCE } from './time-course.js?v=46';
 
 const HORIZON = 176;
 export const scaleAt = z => 40 / (40 + z);
@@ -189,10 +189,9 @@ function drawRacer(ctx, racer, img, t) {
     if (!img.naturalWidth || racer.lead < -25) return;
     const s = scaleAt(racer.lead);
     const x = screenX(racer.x, s), floor = screenY(s);
-    const dino = racer.name === 'pursuit';
-    const size = (dino ? 214 : 184) * s;
+    const size = 184 * s;
     const cw = img.naturalWidth / 2, ch = img.naturalHeight / 3;
-    const frame = Math.floor(t * (dino ? 13 : 16)) % 6;
+    const frame = Math.floor(t * 16) % 6;
     ctx.save();
     ctx.imageSmoothingQuality = 'medium';
     ctx.globalAlpha = clamp((racer.lead + 25) / 6, 0, 1);
@@ -204,10 +203,10 @@ function drawRacer(ctx, racer, img, t) {
         const age = (t*3.1 + i/6) % 1;
         const side = i % 2 ? 1 : -1;
         glow(ctx, x + side * (12 + age*28)*s, floor + (age*42 - 4)*s,
-            (18 + age*29)*s, (12 + age*21)*s, dino ? '#ff8932' : '#78c4ef', (1-age)*0.45);
+            (18 + age*29)*s, (12 + age*21)*s, '#78c4ef', (1-age)*0.45);
     }
     ctx.drawImage(img, (frame%2)*cw, Math.floor(frame/2)*ch, cw, ch,
-        x - size*(dino ? 0.53 : 0.5), floor - size*0.966, size, size);
+        x - size*.5, floor - size*0.966, size, size);
     ctx.restore();
 }
 
@@ -259,53 +258,72 @@ function newbornStar(ctx, x, y, s, z, t, lane) {
 
 const OBSTACLE_RADIUS = HAZARD_HALF_WIDTH * ROAD_SCALE;
 
-// Compress the last stretch toward the vanishing point. Keep enough lateral
-// separation to read the lane and match the collision width at the bumper.
-function obstacleView(obj, z) {
-    const s = scaleAt(z + Math.max(0,z-72) ** 2 / 125);
-    const ground = scaleAt(z);
-    const rise = obj.kind === 'rock' ? 17 : obj.kind === 'carriage' ? 5 : 0;
-    const y = screenY(ground) + (rise + 107*ground) * Math.max(0, 1 - ground);
-    return { x: screenX(laneOffset(obj.lane), ground), y, s };
+// Native aspect ratio, foot contact and stride rate for each 2 × 3 walk sheet.
+// The same frame and world-space proportions are used in both views.
+export const DINOSAURS = {
+    rex: { art: 'pursuit', aspect: 1, foot: .96, fps: 10, padding: 1.32 },
+    triceratops: { art: 'triceratops', aspect: 2, foot: .94, fps: 7, padding: 1.08 },
+    sauropod: { art: 'sauropod', aspect: 1, foot: .915, fps: 5, padding: 1.10 }
+};
+
+export function dinosaurFrame(obj, t) {
+    const sheet = DINOSAURS[obj.species];
+    const frame = Math.floor(t * sheet.fps) % 6;
+    const width = obj.halfWidth * 2 * sheet.padding;
+    return { ...sheet, width, height: width / sheet.aspect, col: frame%2, row: Math.floor(frame/2) };
 }
 
-function drawObstacle(ctx, obj, z, img, t) {
-    const { x, y, s } = obstacleView(obj, z);
+function obstacleView(obj, meters) {
+    const { x, gap, travel } = hazardAt(obj, meters);
+    const ground = scaleAt(gap);
+    // Keep the original distant stars small. Traffic stays planted on the road.
     const star = obj.kind === 'star';
-    if (star) {
-        newbornStar(ctx, x, y-OBSTACLE_RADIUS*s, s * OBSTACLE_RADIUS / 63, z, t, obj.lane);
-    } else {
-        ctx.fillStyle = '#11091ad4';
-        ctx.beginPath();
-        ctx.ellipse(x,y-7*s,OBSTACLE_RADIUS*s,23*s,0,0,Math.PI*2);
-        ctx.fill();
-        glow(ctx,x,y-19*s,OBSTACLE_RADIUS*1.4*s,58*s,'#ff1637',0.8);
-        if (img.naturalWidth) {
-            const variant = (Math.floor(obj.lane) + obj.meters) % 2;
-            const size = OBSTACLE_RADIUS * (obj.kind === 'carriage' ? 2.2 : 2.05) * s;
-            drawWreckage(ctx, img, obj.kind === 'rock', variant, x, y, size, t);
-        } else {
-            // A slow image request must never leave an invisible obstacle.
-            ctx.fillStyle = '#ff5342';
-            const r = OBSTACLE_RADIUS * s;
-            ctx.fillRect(x-r,y-2*r,2*r,2*r);
-        }
+    const s = star ? scaleAt(gap + Math.max(0,gap-72) ** 2 / 125) : ground;
+    const y = screenY(ground) + (star ? 107*ground*(1-ground) : 0);
+    return { x: screenX(x,ground), y, s, gap, travel, r: obj.halfWidth*ROAD_SCALE*s };
+}
+
+function drawObstacle(ctx, obj, pose, art, t) {
+    const { x, y, s, r, travel } = pose;
+    if (obj.kind === 'star') {
+        newbornStar(ctx, x, y-r, r / 63, pose.gap, t, obj.lane);
+        return;
     }
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.fillStyle = '#11091ad4';
+    ctx.beginPath();
+    ctx.ellipse(0,-3*s,r,23*s,0,0,Math.PI*2);
+    ctx.fill();
+    glow(ctx,0,-12*s,r*1.4,44*s,'#ff1637',.56);
+    const img = obj.species ? art[DINOSAURS[obj.species].art] : art.obstacles;
+    if (!img.naturalWidth) {
+        ctx.fillStyle = '#ff5342';
+        ctx.fillRect(-r,-2*r,2*r,2*r);
+    } else if (obj.species) {
+        const frame = dinosaurFrame(obj,t);
+        const cw = img.naturalWidth/2, ch = img.naturalHeight/3;
+        const w = frame.width*ROAD_SCALE*s, h = frame.height*ROAD_SCALE*s;
+        ctx.scale(obj.crossing || 1,1);
+        ctx.drawImage(img,cw*frame.col,ch*frame.row,cw,ch,-w/2,-h*frame.foot,w,h);
+    } else {
+        const size = 2.2*r;
+        if (t) ctx.translate(0, -Math.abs(Math.sin(travel*.77))*4*s);
+        if (obj.burning) drawWreckage(ctx,img,size,t);
+        else ctx.drawImage(img,img.naturalWidth/2,0,img.naturalWidth/2,img.naturalHeight/2,
+            -size/2,-size*.96,size,size);
+    }
+    ctx.restore();
 }
 
-// Keep danger markers visible even when a racer passes between the camera
-// and the next obstacle, or when the central star is still forming.
-function markDanger(ctx, obj, z, distant = false) {
-    const { x, y, s } = obstacleView(obj, z);
-    dangerBrackets(ctx, x, y, OBSTACLE_RADIUS * s, distant);
-}
-
-export function dangerBrackets(ctx, x, y, r, distant) {
+export function dangerBrackets(ctx, x, y, r, distant = false, obj) {
+    const crossing = obj?.crossing;
+    const height = r * (obj?.species === 'triceratops' ? 1.14 : obj?.species === 'rex' ? 2.54 : 2);
     const width = distant ? 1.6 : Math.max(2.6,5*r/OBSTACLE_RADIUS);
     ctx.beginPath();
     for (const side of [-1,1]) {
         for (const end of [-1,1]) {
-            const top = y-r + end*r;
+            const top = end < 0 ? y-height : y;
             ctx.moveTo(x+side*.73*r, top);
             ctx.lineTo(x+side*r, top);
             ctx.lineTo(x+side*r, top-end*.27*r);
@@ -317,10 +335,24 @@ export function dangerBrackets(ctx, x, y, r, distant) {
     ctx.lineWidth = width;
     ctx.strokeStyle = distant ? '#ffdf85' : '#ff4845';
     ctx.stroke();
-    if (distant) {
+    if (crossing) {
+        const cy = y - height - 12;
+        ctx.beginPath();
+        for (const dx of [-6,6]) {
+            ctx.moveTo(x+dx-crossing*4,cy-6);
+            ctx.lineTo(x+dx+crossing*3,cy);
+            ctx.lineTo(x+dx-crossing*4,cy+6);
+        }
+        ctx.strokeStyle='#250e16';
+        ctx.lineWidth=6;
+        ctx.stroke();
+        ctx.strokeStyle='#ffe875';
+        ctx.lineWidth=3;
+        ctx.stroke();
+    } else if (distant) {
         // Keep the lane cue above the silhouette if a center-lane obstacle
         // briefly blocks the view of the next object.
-        const tip = y - r*2 - 7;
+        const tip = y - height - 7;
         ctx.beginPath();
         ctx.moveTo(x-8,tip-8);
         ctx.lineTo(x+8,tip-8);
@@ -341,21 +373,22 @@ export function drawCourse(ctx, meters, course, era, art, t) {
     const obj = visibleHazard(course, era, meters);
     const preview = previewHazard(course, obj, meters);
     if (preview) {
-        const depth = preview.meters - meters;
-        ctx.globalAlpha = clamp((SIGHT_DISTANCE - depth) / 18, 0, 1);
-        drawObstacle(ctx, preview, depth, art.obstacles, t);
-        markDanger(ctx, preview, depth, true);
+        const pose = obstacleView(preview,meters);
+        ctx.globalAlpha = clamp((SIGHT_DISTANCE - (preview.meters-meters)) / 18, 0, 1);
+        drawObstacle(ctx, preview, pose, art, t);
+        dangerBrackets(ctx,pose.x,pose.y,pose.r,true,preview);
         ctx.globalAlpha = 1;
     }
-    const z = obj ? obj.meters - meters : Infinity;
+    const pose = obj && obstacleView(obj,meters);
+    const z = pose?.gap ?? Infinity;
     if (racer && racer.lead > z) drawRacer(ctx, racer, art[racer.name], t);
     if (obj) {
         ctx.globalAlpha = clamp(1 + z / 9, 0, 1);
-        drawObstacle(ctx, obj, z, art.obstacles, t);
+        drawObstacle(ctx, obj, pose, art, t);
         ctx.globalAlpha = 1;
     }
     if (racer && racer.lead <= z) drawRacer(ctx, racer, art[racer.name], t);
-    if (obj && z >= 0) markDanger(ctx, obj, z);
+    if (obj && (z >= 0 || obj.pace)) dangerBrackets(ctx,pose.x,pose.y,pose.r,false,obj);
     ctx.restore();
 }
 

@@ -2,10 +2,10 @@
 import { selectMusic, rocketDrop, sputter } from './music.js?v=27';
 import { drawSurge } from './surge.js?v=42';
 import { shopsForBlock, paintShops, paintFoodTruck, streetSigns } from './roadside.js?v=21';
-import { StreetRun } from './street-run.js?v=45';
+import { StreetRun } from './street-run.js?v=47';
 import { drawMenu, menuHit } from './menu.js?v=45';
-import { createCourse, equipRocket, updateTimeRun, DRAG_CAR_WIDTH, laneOffset, RUN_METERS, PIXELS_PER_METER } from './time-course.js?v=30';
-import { TimeRun, drawPrologue, prologueHit, loadTimeArt } from './time-art.js?v=45';
+import { createCourse, equipRocket, updateTimeRun, DRAG_CAR_WIDTH, laneOffset, RUN_METERS, PIXELS_PER_METER } from './time-course.js?v=46';
+import { TimeRun, drawPrologue, prologueHit, loadTimeArt } from './time-art.js?v=46';
 import {
     createCutscene,
     advanceCutscene,
@@ -20,7 +20,7 @@ import { CAR_TYPES, randRange, clamp } from './utils.js?v=7';
 import { Input } from './input.js?v=8';
 import { PHYSICS_STEP } from './motion.js?v=42';
 import { resolveRacerContact } from './contact.js?v=10';
-import { Car } from './car.js?v=42';
+import { Car } from './car.js?v=47';
 import { AIController } from './ai.js?v=42';
 import { ParticleSystem } from './particles.js?v=10';
 import {
@@ -229,7 +229,7 @@ class Game {
             this.time3D?.dispose();
             this.time3D = null;
         };
-        import('./time-3d.js?v=44').then(({ Time3D }) => {
+        import('./time-3d.js?v=47').then(({ Time3D }) => {
             if (!this.useTime3D || this.time3D) return;
             this.time3D = new Time3D(this, loadTimeArt(), fallback);
             this.timeViewNotice = '';
@@ -374,7 +374,7 @@ class Game {
         // Keep the Canvas chase fallback silent/automatic if WebGL fails.
         this.cameraNotice = 'LOADING 3D…';
         this.loading3d ??= Promise.all([
-            import('./street-3d.js?v=45'),
+            import('./street-3d.js?v=47'),
             this.chaseView.sky.decode().catch(() => {}) // The procedural sky can stand alone.
         ]);
         this.loading3d.then(([{ Street3D }]) => {

@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three/three.module.min.js';
-import { tailpipes } from './cars.js?v=42';
+import { tailpipes } from './cars.js?v=47';
 
 // Each box bounds the luminous gas behind a pipe. Sample along the
 // camera ray so the jets foreshorten and reflect in the wet road.

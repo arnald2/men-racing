@@ -2,7 +2,7 @@ import * as THREE from '../vendor/three/three.module.min.js';
 import { galaxyTexture } from '../wormhole.js?v=42';
 import { tunnelTravel, tunnelBend } from '../tunnel-motion.js';
 import { noise } from './geometry.js';
-import { flare } from './flight-models.js';
+import { flare } from './flight-models.js?v=46';
 
 const palettes = [
     [0x3610b0,0x4edfff,0xff46d6],

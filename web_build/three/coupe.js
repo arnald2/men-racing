@@ -36,6 +36,26 @@ export function loadBooster() {
     return boosterLoading;
 }
 
+// Heat belongs to the sheet metal. Keep the glass, tyres and shaded trim
+// dark, with hotter creases and pale stripes that still describe the car.
+export const heatedPaint = `
+    uniform float engineHeat;
+    vec3 heatBody(vec3 lit, vec3 base, vec3 normal, float height, float glass, float fres) {
+        if(engineHeat <= 0.) return lit;
+        float hot = smoothstep(0.,.59,engineHeat);
+        float critical = smoothstep(.37,1.,engineHeat);
+        float metal = smoothstep(.12,.51,height)*(1.-.84*glass);
+        float stripe = smoothstep(.16,.67,min(base.r,min(base.g,base.b)));
+        float light = clamp(dot(lit,vec3(.3,.59,.11)),0.,1.);
+        float fold = min(1.,length(fwidth(normal))*1.6+fres);
+        float edge = fold*(.28+.72*critical)+stripe;
+        vec3 cherry = vec3(.25+1.14*light+.18*normal.y,.002,.003);
+        vec3 ember = vec3(.46,.013,.001)*critical + vec3(.9,.052+.43*critical,.015)*edge;
+        vec3 hotPaint = cherry+ember+vec3(.45,.17,.04)*light*light;
+        return mix(lit,hotPaint,hot*metal);
+    }
+`;
+
 export function coupeBody(bridge,variant=0) {
     if(!source) return null;
     // High-contrast automotive clear-coat shader with height AO, glossy tinted
@@ -46,6 +66,7 @@ export function coupeBody(bridge,variant=0) {
             bridge,
             paint:{value:map},
             brake:{value:0},
+            engineHeat:{value:0},
             paintVariant:{value:variant},
             envLeft:{value:new THREE.Color(0x16b8ff)},
             envRight:{value:new THREE.Color(0xff1e6b)},
@@ -68,6 +89,7 @@ export function coupeBody(bridge,variant=0) {
             uniform vec2 bridge;
             uniform float brake;
             uniform float paintVariant;
+            ${heatedPaint}
             uniform vec3 envLeft;
             uniform vec3 envRight;
             uniform vec3 keyColor;
@@ -115,7 +137,7 @@ export function coupeBody(bridge,variant=0) {
 
                 // Separate glossy tinted glass from painted body panels
                 float luma=dot(origAlbedo,vec3(0.299,0.587,0.114));
-                float isGlass=smoothstep(0.16,0.045,luma)*smoothstep(0.72,0.90,body.y);
+                float isGlass=(1.-smoothstep(0.045,0.16,luma))*smoothstep(0.72,0.90,body.y);
                 float coat=smoothstep(0.16,0.40,body.y);
 
                 vec3 envTint=mix(envLeft,envRight,smoothstep(-0.65,0.65,r.x));
@@ -139,6 +161,8 @@ export function coupeBody(bridge,variant=0) {
 
                 float shade=smoothstep(bridge.x-2.,bridge.x+1.,world.z)*(1.-smoothstep(bridge.y-1.,bridge.y+2.,world.z));
                 c*=1.-0.56*shade;
+                float windows=isGlass*(1.-smoothstep(1.14,1.68,body.z));
+                c=heatBody(c,origAlbedo,n,body.y,windows,fres);
 
                 // Taillight glow ALWAYS reads origAlbedo so Ricky's red trunk never glows
                 if(body.z>1.78 && body.y>.56 && body.y<.8) {

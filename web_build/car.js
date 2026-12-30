@@ -1,15 +1,14 @@
 // --- car.js ---
-import { dragSpeed, updateRocket } from './time-course.js?v=30';
+import { dragSpeed, updateRocket } from './time-course.js?v=46';
 import { drawRocket } from './alien-rocket.js?v=18';
 import { carLight, glow, headlights, reflect } from './lighting.js?v=10';
 import { STREET_ACCELERATION, nextSpeed, nextLateralSpeed } from './motion.js?v=42';
 import { randRange, clamp } from './utils.js?v=7';
 import { ParticleSystem } from './particles.js?v=10';
 import { Input } from './input.js?v=8';
+import { HEAT_VISIBLE, HEAT_CRITICAL } from './heat.js';
 
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-const HEAT_VISIBLE = 45;
-const HEAT_CRITICAL = 75;
 
 // The palette and body styles are fixed. Render their paintwork at 2x once
 // so enlarged menu and overpass cars can use the same art as the racers.

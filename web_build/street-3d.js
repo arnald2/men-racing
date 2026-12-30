@@ -1,19 +1,21 @@
 import * as THREE from './vendor/three/three.module.min.js';
-import { drawStreetHUD } from './street-run.js?v=45';
+import { drawStreetHUD, drawHotFender } from './street-run.js?v=47';
+import { engineHeat } from './heat.js';
 import { drawSurge } from './surge.js?v=42';
-import { driverTag } from './time-art.js?v=45';
+import { driverTag } from './time-art.js?v=46';
 import { glow, haloSprite } from './lighting.js?v=10';
 import { CAR_TYPES, clamp } from './utils.js?v=7';
 import { RaceView } from './three/race-view.js';
-import { ChaseRig, centerX, centerZ, roadX, roadZ } from './three/camera.js?v=42';
-import { vehicle, shadowTexture, groundShadow } from './three/cars.js?v=42';
-import { exhaust } from './three/exhaust.js?v=42';
-import { loadCoupe } from './three/coupe.js?v=41';
-import { skyline, boulevard } from './three/boulevard.js?v=44';
+import { ChaseRig, centerX, centerZ, roadX, roadZ } from './three/camera.js?v=46';
+import { vehicle, shadowTexture, groundShadow } from './three/cars.js?v=47';
+import { exhaust } from './three/exhaust.js?v=47';
+import { loadCoupe } from './three/coupe.js?v=47';
+import { skyline, boulevard } from './three/boulevard.js?v=46';
 import { Asphalt } from './three/asphalt.js?v=44';
 
 const cyan='#64f6ff', pink='#ff567d';
 const local=new THREE.Vector3();
+const hotReflection=new THREE.Color(6,.085,.008);
 await loadCoupe();
 
 function release(group,keep=[]) {
@@ -151,14 +153,20 @@ export class Street3D extends RaceView {
             mesh.rotation.set(pitch,-turn,turn*.095,'YXZ');
             mesh.exhaust.update(car,pitch,g.reducedMotion.matches);
             mesh.brake?.(car.isBraking);
-            if(mesh.body?.material?.uniforms?.thrustGlow)
-                mesh.body.material.uniforms.thrustGlow.value=car.isBoosting && !car.blocked ? .55 : 0;
+            const paint=mesh.body.material.uniforms;
+            const heat=engineHeat(car);
+            paint.engineHeat.value=heat;
+            if(paint.thrustGlow) paint.thrustGlow.value=car.isBoosting && !car.blocked ? .55*(1-heat) : 0;
+            if(!car.isAI) {
+                // Reuse the existing wet-road light footprint under the chassis.
+                const hot=clamp(heat*1.65,0,1);
+                uniforms.tint.value.set(car.color).lerp(hotReflection,heat);
+                uniforms.boost.value=this.rig.boost*(1-hot);
+            }
             mesh.spin(car.wheelPhase*.29);
             const light=car.isAI?uniforms.rival:uniforms.player;
             light.value.set(mesh.visible ? x : 1000,z,turn,car.isBraking ? .94 : .39);
         }
-        uniforms.tint.value.set(g.car1.color);
-        uniforms.boost.value=this.rig.boost;
     }
 
     drawRacerEffects(c,car) {
@@ -166,24 +174,25 @@ export class Street3D extends RaceView {
         const mesh=this.tuners[CAR_TYPES.findIndex(type=>type.color===car.color)];
         const distance=this.rig.camera.position.z-mesh.position.z;
         if(!mesh.visible || distance>76) return;
-        const t=reduced?0:car.visualTime;
         const project=(x,y,z)=>{
             local.set(x,y,z).applyMatrix4(mesh.matrixWorld);
             return this.rig.project(local.x,local.y,local.z);
         };
         const s=9/distance;
+        const heat=mesh.body.material.uniforms.engineHeat.value;
         for(const d of [-1,1]) {
             const light=project(d*mesh.tail.x,mesh.tail.y,mesh.tail.z);
             glow(c,light.x,light.y,45*s,25*s,'#ff0b30',car.isBraking ? .9 : .47);
+            if(heat>0) {
+                const fender=project(d*.86,.9,.87);
+                drawHotFender(c,fender.x,fender.y,d,s,heat,car.visualTime,reduced);
+            }
         }
         const roof=project(0,mesh.roof+.03,.55);
-        const heat=clamp((car.temperature-50)/50,0,1);
-        if(heat) {
-            glow(c,roof.x,roof.y,127*s,62*s,'#ff450a',heat*.86);
-            for(let i=0;i<12;i++) {
-                const a=(t*1.7+i/12)%1;
-                glow(c,roof.x+Math.sin(i*41+a)*76*s,roof.y-a*58*s,14*s,21*s,'#ffac69',heat*.66*(1-a));
-            }
+        if(heat>0) {
+            const bumper=project(0,.45,2.04);
+            glow(c,roof.x,roof.y-9*s,136*s,64*s,'#ff2105',heat*.5);
+            glow(c,bumper.x,bumper.y,161*s,71*s,'#ff1700',heat*.55);
         }
         if(g.raceFinished) return;
         if(car.isAI) {
