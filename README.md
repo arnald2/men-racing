@@ -7,7 +7,7 @@ In Level 1, watch your engine heat. In Level 2, watch the road. One hit ends the
 
 ## Play Online
 
-Deployed to GitHub Pages: `https://arnald2.github.io/meng-racing/`
+Deployed to GitHub Pages: `https://arnald2.github.io/men-racing/`
 
 ## How to Play Locally
 
